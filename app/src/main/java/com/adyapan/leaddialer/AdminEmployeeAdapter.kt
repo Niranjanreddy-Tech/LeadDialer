@@ -19,9 +19,15 @@ class AdminEmployeeAdapter(
 ) : ListAdapter<EmployeeSummary, AdminEmployeeAdapter.VH>(DIFF) {
 
     private var tlList: List<TeamLeaderManager.TeamLeader> = emptyList()
+    private var statusMap: Map<String, Map<String, Any?>> = emptyMap()
 
     fun setTlList(list: List<TeamLeaderManager.TeamLeader>) {
         tlList = list
+        notifyDataSetChanged()
+    }
+
+    fun setStatusMap(map: Map<String, Map<String, Any?>>) {
+        statusMap = map
         notifyDataSetChanged()
     }
 
@@ -29,6 +35,7 @@ class AdminEmployeeAdapter(
         val avatar        : TextView = view.findViewById(R.id.tvEmployeeAvatar)
         val name          : TextView = view.findViewById(R.id.tvEmployeeName)
         val email         : TextView = view.findViewById(R.id.tvEmployeeEmail)
+        val statusView    : TextView = view.findViewById(R.id.tvEmployeeStatus)
         val tlBadge       : TextView = view.findViewById(R.id.tvTlBadge)
         val successRate   : TextView = view.findViewById(R.id.tvSuccessRate)
         val leads         : TextView = view.findViewById(R.id.tvLeadCount)
@@ -61,6 +68,30 @@ class AdminEmployeeAdapter(
         holder.avatar.text     = initial
         holder.name.text       = emp.employeeName.replaceFirstChar { it.uppercase() }
         holder.email.text      = emp.userId
+
+        // Bind Live Work Status (Active/Inactive)
+        val statusData = statusMap[emp.userId]
+        if (statusData != null) {
+            val workStatus  = statusData["workStatus"] as? String ?: "active"
+            val reason      = statusData["statusReason"] as? String ?: ""
+            val changedAtMs = statusData["statusChangedAtMs"] as? Long ?: 0L
+
+            if (workStatus == "inactive") {
+                val timeStr = if (changedAtMs > 0L) {
+                    val diffMins = ((System.currentTimeMillis() - changedAtMs) / 60000).toInt()
+                    if (diffMins > 0) " (Since $diffMins min)" else ""
+                } else ""
+                holder.statusView.text = "🔴 Inactive: ${reason.ifBlank { "On break" }}$timeStr"
+                holder.statusView.setTextColor(0xFFDC2626.toInt()) // Red
+                holder.statusView.visibility = View.VISIBLE
+            } else {
+                holder.statusView.text = "🟢 Active"
+                holder.statusView.setTextColor(0xFF16A34A.toInt()) // Green
+                holder.statusView.visibility = View.VISIBLE
+            }
+        } else {
+            holder.statusView.visibility = View.GONE
+        }
 
         holder.leads.text      = emp.totalLeads.toString()
         holder.connected.text  = emp.connected.toString()

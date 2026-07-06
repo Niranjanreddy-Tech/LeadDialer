@@ -66,20 +66,38 @@ class CallViewModel(application: Application) : AndroidViewModel(application) {
      * Flow:
      *  Step A — Single record pushed to RTDB instantly (~100ms) → Admin sees it LIVE.
      *  Step B — Full batch sync runs in background (leads + all records + Sheets).
+     *
+     * UPSERT logic:
+     *  1. Try UPDATE first — this updates the auto-logged "Dialed" record with real status.
+     *  2. If no existing record (edge case: no auto-log), INSERT as new.
+     *  Phone is always cleaned to digits so it matches the auto-log exactly.
      */
     fun saveRecord(record: CallRecord) {
         LeadDialerApp.applicationScope.launch(Dispatchers.IO) {
-            // 1. Save to Room immediately (instant, works offline)
-            repo.insert(record)
+            // Clean phone to digits — must match the auto-log record saved in saveCallPrefs
+            val cleanPhone  = record.phone.filter { it.isDigit() }
+            val cleanRecord = record.copy(phone = cleanPhone)
 
-            // 2. Update lead status in Room
-            val lead = leadDao.getByPhone(record.phone)
+            // 1. Try UPDATE first (updates auto-log status from "Dialed" → real status)
+            val dao = AppDatabase.getInstance(getApplication()).callRecordDao()
+            dao.updateDurationAndStatus(
+                phone    = cleanPhone,
+                calledAt = cleanRecord.calledAt,
+                duration = cleanRecord.duration,
+                status   = cleanRecord.status
+            )
+
+            // 2. INSERT as fallback (IGNORE — no-op if update already handled it)
+            repo.insert(cleanRecord)
+
+            // 3. Update lead status in Room
+            val lead = leadDao.getByPhone(cleanPhone)
             if (lead != null) {
                 leadDao.update(
                     lead.copy(
-                        status   = record.status,
-                        calledAt = record.calledAt,
-                        duration = record.duration.toInt()
+                        status   = cleanRecord.status,
+                        calledAt = cleanRecord.calledAt,
+                        duration = cleanRecord.duration.toInt()
                     )
                 )
             }
@@ -88,7 +106,7 @@ class CallViewModel(application: Application) : AndroidViewModel(application) {
             // This triggers the admin's ValueEventListener within ~100-300ms.
             // Admin screen updates in real-time WITHOUT waiting for full batch.
             try {
-                FirestoreSource.saveCallRecord(record)
+                FirestoreSource.saveCallRecord(cleanRecord)
                 Log.d(TAG_CALL_VM, "Instant push: single record synced to RTDB → admin updated")
             } catch (e: Exception) {
                 Log.w(TAG_CALL_VM, "Instant single-record push failed (will retry in batch): ${e.message}")
@@ -150,21 +168,22 @@ class CallViewModel(application: Application) : AndroidViewModel(application) {
             val allLeads   = leadDao.getAllOnce()
             val allRecords = repo.getAllOnce()
 
-            // 1. Push all leads to RTDB in one batch (updateChildren = 1 network call)
-            if (allLeads.isNotEmpty()) {
-                FirestoreSource.saveLeadsBatch(allLeads)
-                Log.d(TAG_CALL_VM, "Batch: ${allLeads.size} leads pushed to RTDB")
+            // 1. Only push CALLED leads (calledAt > 0) to RTDB to save costs and prevent restoring deleted uncalled leads
+            val calledLeads = allLeads.filter { it.calledAt > 0L }
+            if (calledLeads.isNotEmpty()) {
+                FirestoreSource.saveLeadsBatch(calledLeads)
+                Log.d(TAG_CALL_VM, "Batch: ${calledLeads.size} called leads pushed to RTDB")
             }
 
-            // 2. Push ALL call records as a single RTDB batch
-            // Key = uid_phone_calledAt — same phone 50 calls = 50 DIFFERENT keys
-            // No deduplication! Every call gets stored.
-            if (allRecords.isNotEmpty()) {
-                FirestoreSource.saveCallRecordsBatch(allRecords)
-                Log.d(TAG_CALL_VM, "Batch: ${allRecords.size} call records pushed to RTDB")
+            // 2. Only push TODAY'S call records to RTDB to avoid re-uploading entire history on every call
+            val todayStart = getTodayStartMs()
+            val todayRecords = allRecords.filter { it.calledAt >= todayStart }
+            if (todayRecords.isNotEmpty()) {
+                FirestoreSource.saveCallRecordsBatch(todayRecords)
+                Log.d(TAG_CALL_VM, "Batch: ${todayRecords.size} today's call records pushed to RTDB")
             }
 
-            // 3. Google Sheets sync (background, non-blocking)
+            // 3. Google Sheets sync (background, non-blocking) - kept full for sheet parity (free of cost)
             try {
                 val notesMap = allLeads.associateBy({ it.phone }, { it.notes })
                 SheetsSync.syncAllLeads(getApplication(), allLeads)
@@ -174,7 +193,7 @@ class CallViewModel(application: Application) : AndroidViewModel(application) {
             }
 
             _lastSyncedAt.postValue(System.currentTimeMillis())
-            Log.d(TAG_CALL_VM, "Batch sync DONE — ${allLeads.size} leads, ${allRecords.size} calls")
+            Log.d(TAG_CALL_VM, "Batch sync DONE — ${calledLeads.size} leads, ${todayRecords.size} today's calls synced to Firebase")
         } catch (e: Exception) {
             Log.e(TAG_CALL_VM, "batchSyncNow error: ${e.message}")
         }

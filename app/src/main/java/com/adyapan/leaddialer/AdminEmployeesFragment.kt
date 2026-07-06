@@ -32,6 +32,7 @@ import com.google.firebase.firestore.FirebaseFirestore
 import com.google.firebase.firestore.ListenerRegistration
 import com.google.firebase.firestore.Query
 import kotlinx.coroutines.flow.firstOrNull
+import kotlinx.coroutines.flow.collect
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.tasks.await
 import java.text.SimpleDateFormat
@@ -126,8 +127,12 @@ class AdminEmployeesFragment : Fragment() {
         rvDayWiseStats.adapter = daySummaryAdapter
 
         // ── Tab switcher logic ────────────────────────────────────────────────
-        val btnTabEmployees = view.findViewById<TextView>(R.id.btnTabEmployees)
-        val btnTabDayHistory = view.findViewById<TextView>(R.id.btnTabDayHistory)
+        val btnTabEmployees   = view.findViewById<TextView>(R.id.btnTabEmployees)
+        val btnTabDayHistory  = view.findViewById<TextView>(R.id.btnTabDayHistory)
+        val layoutRefresh     = view.findViewById<android.view.View>(R.id.layoutDayHistoryRefresh)
+        val btnRefresh        = view.findViewById<TextView>(R.id.btnRefreshDayHistory)
+        val pbRefresh         = view.findViewById<android.widget.ProgressBar>(R.id.pbDayHistoryRefresh)
+        val tvHint            = view.findViewById<TextView>(R.id.tvDayHistoryHint)
 
         btnTabEmployees.setOnClickListener {
             btnTabEmployees.setBackgroundResource(R.drawable.bg_active_tab)
@@ -136,8 +141,9 @@ class AdminEmployeesFragment : Fragment() {
             btnTabDayHistory.setBackgroundResource(R.drawable.bg_inactive_tab)
             btnTabDayHistory.setTextColor(android.graphics.Color.parseColor("#64748B"))
 
-            rvEmployees.visibility = View.VISIBLE
+            rvEmployees.visibility  = View.VISIBLE
             rvDayWiseStats.visibility = View.GONE
+            layoutRefresh.visibility  = View.GONE
         }
 
         btnTabDayHistory.setOnClickListener {
@@ -147,8 +153,19 @@ class AdminEmployeesFragment : Fragment() {
             btnTabEmployees.setBackgroundResource(R.drawable.bg_inactive_tab)
             btnTabEmployees.setTextColor(android.graphics.Color.parseColor("#64748B"))
 
-            rvEmployees.visibility = View.GONE
+            rvEmployees.visibility    = View.GONE
             rvDayWiseStats.visibility = View.VISIBLE
+            layoutRefresh.visibility  = View.VISIBLE
+            tvHint.text = "Showing today's data"
+
+            // Load only today's data (1 RTDB read — no cost)
+            viewModel.loadDayHistory(forceAll = false)
+        }
+
+        // Refresh button: load last 30 days
+        btnRefresh.setOnClickListener {
+            tvHint.text = "Showing last 30 days"
+            viewModel.loadDayHistory(forceAll = true)
         }
 
         etSearch.addTextChangedListener(object : TextWatcher {
@@ -182,13 +199,25 @@ class AdminEmployeesFragment : Fragment() {
             tvTotalSales.text = summaries.sumOf { it.salesDone }.toString()
         }
 
+        viewModel.isDayHistoryLoading.observe(viewLifecycleOwner) { loading ->
+            pbRefresh.visibility = if (loading) View.VISIBLE else View.GONE
+            btnRefresh.isEnabled = !loading
+            btnRefresh.alpha     = if (loading) 0.5f else 1.0f
+        }
+
         viewModel.dayWiseStats.observe(viewLifecycleOwner) { stats ->
             daySummaryAdapter.submitList(stats)
         }
 
-        // Feed TL list into adapter so each card's spinner is populated
-        viewModel.tlList.observe(viewLifecycleOwner) { tls ->
-            adapter.setTlList(tls)
+        // Observe Live Employee Statuses
+        lifecycleScope.launch {
+            FirestoreSource.observeAllEmployeeStatuses().collect { statusList ->
+                val statusMap = statusList.associate { map ->
+                    val uid = map["uid"] as? String ?: ""
+                    uid to map
+                }
+                adapter.setStatusMap(statusMap)
+            }
         }
     }
 

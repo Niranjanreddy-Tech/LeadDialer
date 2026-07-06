@@ -19,7 +19,6 @@ import android.widget.ImageButton
 import android.widget.Toast
 import android.content.Context
 import android.os.Build
-
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.lifecycle.ViewModelProvider
 import androidx.lifecycle.lifecycleScope
@@ -45,7 +44,6 @@ class MainActivity : AppCompatActivity(),
     private lateinit var islandNav           : IslandNavBar
     private lateinit var fabGlobalDial       : com.google.android.material.floatingactionbutton.FloatingActionButton
     private var dialGlowAnimator             : android.animation.AnimatorSet? = null
-
 
     private lateinit var leadViewModel       : LeadViewModel
     private lateinit var callViewModel       : CallViewModel
@@ -75,8 +73,7 @@ class MainActivity : AppCompatActivity(),
         callViewModel       = ViewModelProvider(this, CallViewModelFactory(application))[CallViewModel::class.java]
         attendanceViewModel = ViewModelProvider(this, AttendanceViewModelFactory(application))[AttendanceViewModel::class.java]
 
-        // ── Reload data from Firebase after logout (Room DB was cleared) ──────
-        // "needs_login_sync" flag is set to true in logout() and cleared here.
+
         // This runs only once per login session — not on every app open.
         val prefs = LoginPage.getEncryptedPrefs(this)
         if (prefs.getBoolean("needs_login_sync", false)) {
@@ -147,6 +144,33 @@ class MainActivity : AppCompatActivity(),
                 .setNegativeButton("Cancel", null)
                 .show()
         }
+
+        // Android 14+ (API 34): USE_FULL_SCREEN_INTENT must be explicitly granted.
+        // Without it, the call-ended popup shows as a banner instead of opening directly.
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE) { // API 34
+            val nm = getSystemService(Context.NOTIFICATION_SERVICE) as android.app.NotificationManager
+            if (!nm.canUseFullScreenIntent()) {
+                MaterialAlertDialogBuilder(this)
+                    .setTitle("Enable Call Popup (Android 14)")
+                    .setMessage(
+                        "Your phone runs Android 14+.\n\n" +
+                        "To ensure the call status popup always appears automatically after every call, " +
+                        "please enable 'Allow full-screen intents' for Adyapan in Settings.\n\n" +
+                        "Without this, you will only see a notification banner instead of the popup."
+                    )
+                    .setCancelable(false)
+                    .setPositiveButton("Open Settings") { _, _ ->
+                        val intent = Intent(
+                            android.provider.Settings.ACTION_MANAGE_APP_USE_FULL_SCREEN_INTENT,
+                            android.net.Uri.parse("package:$packageName")
+                        )
+                        startActivity(intent)
+                    }
+                    .setNegativeButton("Later", null)
+                    .show()
+            }
+        }
+
 
         toolbar      = findViewById(R.id.toolbar)
         drawerLayout = findViewById(R.id.drawerLayout)
@@ -381,12 +405,24 @@ class MainActivity : AppCompatActivity(),
     }
 
     // ── Global call-popup handler ─────────────────────────────────────────────────
+    // Session flag — prevents showing the pending popup more than once per session.
+    // Resets to false every time MainActivity is created (new session).
+    private var pendingPopupShownThisSession = false
+
     override fun onResume() {
         super.onResume()
         window.statusBarColor = android.graphics.Color.parseColor("#F8F8F5")
         checkAndShowCallPopup()
         syncBottomNavSelection()
+
+        // ── Re-show popup if employee hasn't responded to a previous call ────
+        // This runs once per session so we don't spam the popup on every navigation.
+        if (!pendingPopupShownThisSession && CallPopupNotifier.hasPending(this)) {
+            pendingPopupShownThisSession = true
+            CallPopupNotifier.reshowIfPending(this)
+        }
     }
+
 
     private fun syncBottomNavSelection() {
         val currentFragment = supportFragmentManager.findFragmentById(R.id.fragmentContainer)
@@ -559,6 +595,10 @@ class MainActivity : AppCompatActivity(),
 
         drawerLayout.closeDrawer(GravityCompat.START)
         return true
+    }
+
+    fun openDrawer() {
+        drawerLayout.openDrawer(GravityCompat.START)
     }
 
     internal fun loadFragment(fragment: Fragment, title: String) {

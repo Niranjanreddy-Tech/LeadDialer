@@ -1,215 +1,498 @@
 package com.adyapan.leaddialer
 
-import android.graphics.Color
+import android.graphics.Color as AndroidColor
 import android.os.Bundle
 import android.view.LayoutInflater
 import android.view.View
 import android.view.ViewGroup
-import android.widget.CalendarView
-import android.widget.LinearLayout
-import android.widget.TextView
+import androidx.compose.foundation.*
+import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Alarm
+import androidx.compose.material.icons.filled.ChevronLeft
+import androidx.compose.material.icons.filled.ChevronRight
+import androidx.compose.material.icons.filled.DateRange
+import androidx.compose.material.icons.filled.Phone
+import androidx.compose.material3.*
+import androidx.compose.runtime.*
+import androidx.compose.runtime.livedata.observeAsState
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.ComposeView
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import androidx.fragment.app.Fragment
 import androidx.lifecycle.ViewModelProvider
 import com.google.firebase.auth.FirebaseAuth
-import com.google.firebase.firestore.FirebaseFirestore
 import java.text.SimpleDateFormat
-import java.util.Calendar
-import java.util.Locale
-import androidx.lifecycle.lifecycleScope
-import kotlinx.coroutines.launch
+import java.util.*
 
 class CalendarFragment : Fragment() {
 
     private lateinit var attendanceViewModel : AttendanceViewModel
     private lateinit var callViewModel       : CallViewModel
-    private lateinit var leadViewModel       : LeadViewModel
-
-    private val dateFormat  = SimpleDateFormat("dd/MM/yyyy", Locale.getDefault())
-    private val displayFmt  = SimpleDateFormat("dd MMM yyyy", Locale.getDefault())
 
     override fun onCreateView(
         inflater: LayoutInflater, container: ViewGroup?, savedInstanceState: Bundle?
-    ): View = inflater.inflate(R.layout.fragment_calendarfragment, container, false)
+    ): View = ComposeView(requireContext()).apply {
+        setContent {
+            com.adyapan.leaddialer.ui.theme.LeadDialerTheme {
+                CalendarComposeScreen(
+                    attendanceViewModel = attendanceViewModel,
+                    callViewModel = callViewModel
+                )
+            }
+        }
+    }
 
     override fun onViewCreated(view: View, savedInstanceState: Bundle?) {
         super.onViewCreated(view, savedInstanceState)
-
         val attFactory = AttendanceViewModelFactory(requireActivity().application)
         attendanceViewModel = ViewModelProvider(requireActivity(), attFactory)[AttendanceViewModel::class.java]
 
         val callFactory = CallViewModelFactory(requireActivity().application)
         callViewModel   = ViewModelProvider(requireActivity(), callFactory)[CallViewModel::class.java]
+    }
+}
 
-        val leadFactory = LeadViewModelFactory(requireActivity().application)
-        leadViewModel   = ViewModelProvider(requireActivity(), leadFactory)[LeadViewModel::class.java]
+@Composable
+fun CalendarComposeScreen(
+    attendanceViewModel: AttendanceViewModel,
+    callViewModel: CallViewModel
+) {
+    val dateFormat = remember { SimpleDateFormat("dd/MM/yyyy", Locale.getDefault()) }
+    val displayFmt = remember { SimpleDateFormat("dd MMM yyyy", Locale.getDefault()) }
+    val keyFormat = remember { SimpleDateFormat("yyyy-MM-dd", Locale.getDefault()) }
 
-        val calendarView = view.findViewById<CalendarView>(R.id.calendarView)
-        val detailPanel  = view.findViewById<LinearLayout>(R.id.detailPanel)
-        val tvDate       = view.findViewById<TextView>(R.id.tvSelectedDate)
-        val tvPunchIn    = view.findViewById<TextView>(R.id.tvPunchIn)
-        val tvLate       = view.findViewById<TextView>(R.id.tvLateStatus)
-        val tvLateReason = view.findViewById<TextView>(R.id.tvLateReason)
-        val tvWeeklyOff  = view.findViewById<TextView>(R.id.tvWeeklyOff)
-        val tvCallCount  = view.findViewById<TextView>(R.id.tvCallCount)
-        val tvCallList   = view.findViewById<TextView>(R.id.tvCallList)
+    val records by attendanceViewModel.allAttendance.observeAsState(emptyList())
+    val callRecords by callViewModel.allRecords.observeAsState(emptyList())
 
-        val cardMonthHolidays = view.findViewById<View>(R.id.cardMonthHolidays)
-        val tvMonthHolidaysTitle = view.findViewById<TextView>(R.id.tvMonthHolidaysTitle)
-        val tvMonthHolidaysList = view.findViewById<TextView>(R.id.tvMonthHolidaysList)
+    // State
+    var calendarMonth by remember {
+        mutableStateOf(Calendar.getInstance().apply {
+            set(Calendar.DAY_OF_MONTH, 1)
+            set(Calendar.HOUR_OF_DAY, 0)
+            set(Calendar.MINUTE, 0)
+            set(Calendar.SECOND, 0)
+            set(Calendar.MILLISECOND, 0)
+        })
+    }
+    var selectedDay by remember {
+        mutableStateOf(Calendar.getInstance().apply {
+            set(Calendar.HOUR_OF_DAY, 0)
+            set(Calendar.MINUTE, 0)
+            set(Calendar.SECOND, 0)
+            set(Calendar.MILLISECOND, 0)
+        })
+    }
 
-        val tvTodayCalls = view.findViewById<TextView>(R.id.tvTodayCalls)
-        val tvTodayIn    = view.findViewById<TextView>(R.id.tvTodayPunchIn)
-        val tvTotalDays  = view.findViewById<TextView>(R.id.tvTotalDays)
+    var holidayMap by remember { mutableStateOf(emptyMap<String, String>()) }
+    LaunchedEffect(Unit) {
+        holidayMap = FirestoreSource.fetchHolidaysOnce()
+    }
 
-        var userDesignation = ""
-        val uid = FirebaseAuth.getInstance().currentUser?.uid
-        if (uid != null) {
-            FirebaseFirestore.getInstance()
-                .collection("users").document(uid).get()
-                .addOnSuccessListener { doc ->
-                    userDesignation = doc.getString("designation") ?: ""
-                }
+    val todayStr = remember { dateFormat.format(Date()) }
+    val todayRec = records.find { it.date == todayStr }
+    val todayCallsCount = remember(callRecords) {
+        val today = dateFormat.format(Date())
+        callRecords.count { r ->
+            val cal = Calendar.getInstance().apply { timeInMillis = r.calledAt }
+            dateFormat.format(cal.time) == today
         }
+    }
 
-        var holidayMap = emptyMap<String, String>()
-        lifecycleScope.launch {
-            holidayMap = FirestoreSource.fetchHolidaysOnce()
-        }
+    val punchInText = if (todayRec != null) "Today's Punch-In: ${todayRec.punchInTime}" else "No Punch-In Today"
 
-        fun isWeeklyOff(cal: Calendar): Boolean {
-            return cal.get(Calendar.DAY_OF_WEEK) == Calendar.TUESDAY
-        }
+    fun isWeeklyOff(cal: Calendar): Boolean {
+        return cal.get(Calendar.DAY_OF_WEEK) == Calendar.TUESDAY
+    }
 
-        attendanceViewModel.allAttendance.observe(viewLifecycleOwner) { records ->
-            val today    = dateFormat.format(Calendar.getInstance().time)
-            val todayRec = records.find { it.date == today }
-            tvTodayIn.text =
-                if (todayRec != null) "Today's Punch-In: ${todayRec.punchInTime}"
-                else "No Punch-In Today"
-            tvTotalDays.text = "Total Days: ${records.size}"
-        }
-
-        callViewModel.allRecords.observe(viewLifecycleOwner) { records ->
-            val today      = dateFormat.format(Calendar.getInstance().time)
-            val todayCount = records.count { r ->
-                val cal = Calendar.getInstance().apply { timeInMillis = r.calledAt }
-                dateFormat.format(cal.time) == today
+    Column(
+        modifier = Modifier
+            .fillMaxSize()
+            .background(Color(0xFFF2F2F7)) // iOS bgSecondary
+            .verticalScroll(rememberScrollState())
+            .padding(16.dp),
+        verticalArrangement = Arrangement.spacedBy(16.dp)
+    ) {
+        // ── Top Stats Cards Row ──
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.spacedBy(10.dp)
+        ) {
+            Box(modifier = Modifier.weight(1f)) {
+                TopStatsCard(
+                    icon = Icons.Default.Phone,
+                    backgroundColor = Color(0xFFFF5100),
+                    text = "Today's Calls: $todayCallsCount"
+                )
             }
-            tvTodayCalls.text = "Today's Calls: $todayCount"
+            Box(modifier = Modifier.weight(1f)) {
+                TopStatsCard(
+                    icon = Icons.Default.Alarm,
+                    backgroundColor = Color(0xFF34C759),
+                    text = punchInText
+                )
+            }
+            Box(modifier = Modifier.weight(1f)) {
+                TopStatsCard(
+                    icon = Icons.Default.DateRange,
+                    backgroundColor = Color(0xFF007AFF),
+                    text = "Total Days: ${records.size}"
+                )
+            }
         }
 
-        fun showDetails(selected: Calendar) {
-            val selectedMs   = selected.timeInMillis
-            val displayDate  = displayFmt.format(selected.time)
-            val selectedDate = dateFormat.format(selected.time)
-
-            val keyFormat = SimpleDateFormat("yyyy-MM-dd", Locale.getDefault())
-            val holidayKey = keyFormat.format(selected.time)
-            val holidayName = holidayMap[holidayKey]
-
-            detailPanel.visibility = View.VISIBLE
-            tvDate.text = "$displayDate"
-
-            val year = selected.get(Calendar.YEAR)
-            val month = selected.get(Calendar.MONTH) + 1
-            val monthPrefix = String.format(Locale.getDefault(), "%04d-%02d-", year, month)
-            val monthlyHolidays = holidayMap.filterKeys { it.startsWith(monthPrefix) }
-            val sortedHolidays = monthlyHolidays.toSortedMap()
-
-            if (sortedHolidays.isNotEmpty()) {
-                val monthName = SimpleDateFormat("MMMM yyyy", Locale.getDefault()).format(selected.time)
-                tvMonthHolidaysTitle.text = "Holidays in $monthName"
-                val listText = sortedHolidays.map { (dateStr, name) ->
-                    val day = dateStr.substringAfterLast("-").toIntOrNull() ?: 0
-                    val dayStr = String.format(Locale.getDefault(), "%02d", day)
-                    "•  $dayStr: $name"
-                }.joinToString("\n")
-                tvMonthHolidaysList.text = listText
-                cardMonthHolidays.visibility = View.VISIBLE
-            } else {
-                cardMonthHolidays.visibility = View.GONE
-            }
-
-            tvWeeklyOff.visibility  = View.GONE
-            tvPunchIn.visibility    = View.VISIBLE
-            tvLate.visibility       = View.VISIBLE
-            tvLateReason.visibility = View.GONE
-
-            if (isWeeklyOff(selected)) {
-                tvWeeklyOff.text       = "Weekly Off (Tuesday)"
-                tvWeeklyOff.setTextColor(Color.parseColor("#6366F1"))
-                tvWeeklyOff.setBackgroundColor(Color.parseColor("#EEF2FF"))
-                tvWeeklyOff.visibility = View.VISIBLE
-                tvPunchIn.text  = ""
-                tvLate.text     = ""
-            } else if (holidayName != null) {
-                tvWeeklyOff.text       = "Holiday: $holidayName"
-                tvWeeklyOff.setTextColor(Color.parseColor("#EA580C"))
-                tvWeeklyOff.setBackgroundColor(Color.parseColor("#FFEDD5"))
-                tvWeeklyOff.visibility = View.VISIBLE
-                tvPunchIn.text  = ""
-                tvLate.text     = ""
-            } else {
-                val attRecord = attendanceViewModel.allAttendance.value
-                    ?.find { it.date == selectedDate }
-
-                if (attRecord != null) {
-                    tvPunchIn.text = "Punch-in: ${attRecord.punchInTime}"
-                    tvPunchIn.setTextColor(Color.parseColor("#2E7D32"))
-                    if (attRecord.isLate) {
-                        tvLate.text = "Arrived Late"
-                        tvLate.setTextColor(Color.parseColor("#C62828"))
-                        tvLateReason.text       = "Reason: ${attRecord.lateReason}"
-                        tvLateReason.visibility = View.VISIBLE
-                    } else {
-                        tvLate.text = "Arrived On Time"
-                        tvLate.setTextColor(Color.parseColor("#2E7D32"))
+        // ── Calendar Container ──
+        Card(
+            shape = RoundedCornerShape(16.dp),
+            colors = CardDefaults.cardColors(containerColor = Color.White),
+            border = BorderStroke(1.dp, Color.Black.copy(alpha = 0.05f))
+        ) {
+            Column(modifier = Modifier.padding(16.dp)) {
+                // Month Selector
+                val monthFmt = remember { SimpleDateFormat("MMMM yyyy", Locale.getDefault()) }
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    IconButton(onClick = {
+                        val newCal = calendarMonth.clone() as Calendar
+                        newCal.add(Calendar.MONTH, -1)
+                        calendarMonth = newCal
+                    }) {
+                        Icon(Icons.Default.ChevronLeft, contentDescription = "Prev", tint = Color(0xFF6C6C70))
                     }
-                } else {
-                    tvPunchIn.text = "No Record Found for This Day"
-                    tvPunchIn.setTextColor(Color.parseColor("#757575"))
-                    tvLate.text = ""
+                    Text(
+                        text = monthFmt.format(calendarMonth.time),
+                        fontWeight = FontWeight.Bold,
+                        fontSize = 15.sp,
+                        color = Color(0xFF1C1C1E)
+                    )
+                    IconButton(
+                        onClick = {
+                            val newCal = calendarMonth.clone() as Calendar
+                            newCal.add(Calendar.MONTH, 1)
+                            calendarMonth = newCal
+                        },
+                        enabled = calendarMonth.get(Calendar.YEAR) < Calendar.getInstance().get(Calendar.YEAR) ||
+                                (calendarMonth.get(Calendar.YEAR) == Calendar.getInstance().get(Calendar.YEAR) &&
+                                        calendarMonth.get(Calendar.MONTH) < Calendar.getInstance().get(Calendar.MONTH))
+                    ) {
+                        Icon(Icons.Default.ChevronRight, contentDescription = "Next", tint = Color(0xFF6C6C70))
+                    }
                 }
-            }
 
-            val selCal = Calendar.getInstance().apply { timeInMillis = selectedMs }
-            val dayCalls = (callViewModel.allRecords.value ?: emptyList()).filter { r ->
-                val rCal = Calendar.getInstance().apply { timeInMillis = r.calledAt }
-                rCal.get(Calendar.YEAR)        == selCal.get(Calendar.YEAR) &&
-                rCal.get(Calendar.DAY_OF_YEAR) == selCal.get(Calendar.DAY_OF_YEAR)
-            }
-            tvCallCount.text = "Total calls: ${dayCalls.size}"
-            if (dayCalls.isNotEmpty()) {
-                tvCallList.text = dayCalls.sortedByDescending { it.calledAt }
-                    .joinToString("\n") { record ->
-                        val time = SimpleDateFormat("hh:mm a", Locale.getDefault())
-                            .format(java.util.Date(record.calledAt))
-                        val icon = when (record.status) {
-                            "Connected"      -> ""
-                            "Not Connected"  -> ""
-                            "Busy"           -> ""
-                            "Interested"     -> ""
-                            "Not Interested" -> ""
-                            else             -> ""
+                Spacer(modifier = Modifier.height(12.dp))
+
+                // Days Header (Sun, Mon, Tue ...)
+                Row(modifier = Modifier.fillMaxWidth()) {
+                    listOf("Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat").forEach { day ->
+                        Text(
+                            text = day,
+                            modifier = Modifier.weight(1f),
+                            textAlign = TextAlign.Center,
+                            fontSize = 11.sp,
+                            fontWeight = FontWeight.Bold,
+                            color = Color(0xFFAEAEB2) // AppTheme.textMuted
+                        )
+                    }
+                }
+
+                Spacer(modifier = Modifier.height(8.dp))
+
+                // Calendar Grid Days
+                val firstDay = (calendarMonth.clone() as Calendar).apply { set(Calendar.DAY_OF_MONTH, 1) }
+                val startDow = firstDay.get(Calendar.DAY_OF_WEEK) - 1
+                val daysInMonth = calendarMonth.getActualMaximum(Calendar.DAY_OF_MONTH)
+                val totalCells = startDow + daysInMonth
+                val rows = Math.ceil(totalCells / 7.0).toInt()
+
+                val now = Calendar.getInstance()
+
+                for (r in 0 until rows) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(4.dp)
+                    ) {
+                        for (c in 0 until 7) {
+                            val cellIdx = r * 7 + c
+                            val dayNum = cellIdx - startDow + 1
+
+                            if (dayNum < 1 || dayNum > daysInMonth) {
+                                Box(modifier = Modifier.weight(1f).height(38.dp))
+                            } else {
+                                val cellDate = (calendarMonth.clone() as Calendar).apply {
+                                    set(Calendar.DAY_OF_MONTH, dayNum)
+                                    set(Calendar.HOUR_OF_DAY, 0)
+                                    set(Calendar.MINUTE, 0)
+                                    set(Calendar.SECOND, 0)
+                                    set(Calendar.MILLISECOND, 0)
+                                }
+                                val cellDateStr = dateFormat.format(cellDate.time)
+                                val cellKey = keyFormat.format(cellDate.time)
+
+                                val isCellToday = cellDateStr == todayStr
+                                val isCellFuture = cellDate.after(now)
+                                val isCellSelected = dateFormat.format(selectedDay.time) == cellDateStr
+                                val isCellOff = isWeeklyOff(cellDate)
+                                val cellRec = records.find { it.date == cellDateStr }
+
+                                var cellBgColor = Color.Transparent
+                                var cellTextColor = Color(0xFF6C6C70)
+
+                                when {
+                                    isCellOff && !isCellFuture -> {
+                                        cellBgColor = Color.Black.copy(alpha = 0.04f)
+                                        cellTextColor = Color(0xFFAEAEB2)
+                                    }
+                                    isCellFuture -> {
+                                        cellBgColor = Color.Transparent
+                                        cellTextColor = Color(0xFFAEAEB2)
+                                    }
+                                    cellRec != null -> {
+                                        if (cellRec.isLate) {
+                                            cellBgColor = Color(0xFFFF9500).copy(alpha = 0.2f)
+                                            cellTextColor = Color(0xFFFF9500)
+                                        } else {
+                                            cellBgColor = Color(0xFF34C759).copy(alpha = 0.2f)
+                                            cellTextColor = Color(0xFF34C759)
+                                        }
+                                    }
+                                    else -> { // Past absent
+                                        cellBgColor = Color(0xFFFF3B30).copy(alpha = 0.08f)
+                                        cellTextColor = Color(0xFFFF3B30).copy(alpha = 0.5f)
+                                    }
+                                }
+
+                                if (isCellSelected) {
+                                    cellBgColor = Color(0xFFFF7A00).copy(alpha = 0.3f)
+                                }
+
+                                Box(
+                                    modifier = Modifier
+                                        .weight(1f)
+                                        .height(36.dp)
+                                        .clip(RoundedCornerShape(8.dp))
+                                        .background(cellBgColor)
+                                        .border(
+                                            width = if (isCellToday) 1.5.dp else if (isCellSelected) 1.dp else 0.dp,
+                                            color = if (isCellToday || isCellSelected) Color(0xFFFF7A00) else Color.Transparent,
+                                            shape = RoundedCornerShape(8.dp)
+                                        )
+                                        .clickable(enabled = !isCellFuture) {
+                                            selectedDay = cellDate
+                                        },
+                                    contentAlignment = Alignment.Center
+                                ) {
+                                    Text(
+                                        text = "$dayNum",
+                                        fontSize = 12.sp,
+                                        fontWeight = if (isCellToday) FontWeight.ExtraBold else FontWeight.Medium,
+                                        color = if (isCellToday) Color(0xFFFF7A00) else cellTextColor
+                                    )
+                                }
+                            }
                         }
-                        "$icon ${record.name}  •  ${CallManager.formatDuration(record.duration)}  •  $time"
                     }
-                tvCallList.visibility = View.VISIBLE
-            } else {
-                tvCallList.text       = "No Calls Made on This Day"
-                tvCallList.visibility = View.VISIBLE
+                    Spacer(modifier = Modifier.height(4.dp))
+                }
+
+                Spacer(modifier = Modifier.height(12.dp))
+
+                // Legend
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.Center,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    LegendDot(Color(0xFF34C759), "Present")
+                    Spacer(modifier = Modifier.width(12.dp))
+                    LegendDot(Color(0xFFFF9500), "Late")
+                    Spacer(modifier = Modifier.width(12.dp))
+                    LegendDot(Color(0xFFFF3B30), "Absent")
+                    Spacer(modifier = Modifier.width(12.dp))
+                    LegendDot(Color.Black.copy(alpha = 0.08f), "Day Off")
+                }
             }
         }
 
-        calendarView.setOnDateChangeListener { _, year, month, dayOfMonth ->
-            val selected = Calendar.getInstance().apply {
-                set(year, month, dayOfMonth)
-                set(Calendar.HOUR_OF_DAY, 0); set(Calendar.MINUTE, 0)
-                set(Calendar.SECOND, 0);      set(Calendar.MILLISECOND, 0)
-            }
-            showDetails(selected)
-        }
+        // ── Details Card for Selected Date ──
+        val selDateStr = dateFormat.format(selectedDay.time)
+        val holidayKey = keyFormat.format(selectedDay.time)
+        val holidayName = holidayMap[holidayKey]
 
-        calendarView.post { calendarView.date = Calendar.getInstance().timeInMillis }
+        val selRec = records.find { it.date == selDateStr }
+        val isSelOff = isWeeklyOff(selectedDay)
+
+        Card(
+            modifier = Modifier.fillMaxWidth(),
+            shape = RoundedCornerShape(16.dp),
+            colors = CardDefaults.cardColors(containerColor = Color.White),
+            border = BorderStroke(1.dp, Color.Black.copy(alpha = 0.05f))
+        ) {
+            Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                Text(
+                    text = displayFmt.format(selectedDay.time),
+                    fontWeight = FontWeight.Bold,
+                    fontSize = 16.sp,
+                    color = Color(0xFF1C1C1E)
+                )
+
+                Divider(color = Color(0xFFE5E5EA), thickness = 0.5.dp)
+
+                if (isSelOff) {
+                    InfoRow(iconText = "🗓", title = "Weekly Off", subtitle = "Tuesday Off", tintColor = Color(0xFF007AFF))
+                } else if (holidayName != null) {
+                    InfoRow(iconText = "🎉", title = "Holiday", subtitle = holidayName, tintColor = Color(0xFFFF9500))
+                } else if (selRec != null) {
+                    val statusColor = if (selRec.isLate) Color(0xFFFF9500) else Color(0xFF34C759)
+                    val statusText = if (selRec.isLate) "Late" else "Present"
+                    InfoRow(iconText = "🕒", title = "Punch-In", subtitle = selRec.punchInTime, tintColor = Color(0xFF34C759))
+                    InfoRow(
+                        iconText = if (selRec.isLate) "⏰" else "✅",
+                        title = "Status",
+                        subtitle = if (selRec.isLate) "Late (${selRec.lateReason})" else "Present",
+                        tintColor = statusColor
+                    )
+                } else {
+                    InfoRow(iconText = "❌", title = "No Record", subtitle = "No attendance marked", tintColor = Color(0xFFFF3B30))
+                }
+
+                // Call History List for Selected Date
+                val selCal = Calendar.getInstance().apply { time = selectedDay.time }
+                val dayCalls = callRecords.filter { r ->
+                    val rCal = Calendar.getInstance().apply { timeInMillis = r.calledAt }
+                    rCal.get(Calendar.YEAR) == selCal.get(Calendar.YEAR) &&
+                            rCal.get(Calendar.DAY_OF_YEAR) == selCal.get(Calendar.DAY_OF_YEAR)
+                }.sortedByDescending { it.calledAt }
+
+                Spacer(modifier = Modifier.height(8.dp))
+                Text(
+                    text = "Calls Made (${dayCalls.size})",
+                    fontWeight = FontWeight.Bold,
+                    fontSize = 14.sp,
+                    color = Color(0xFF1C1C1E)
+                )
+
+                if (dayCalls.isEmpty()) {
+                    Text(
+                        text = "No calls made on this day",
+                        fontSize = 12.sp,
+                        color = Color(0xFF6C6C70),
+                        modifier = Modifier.fillMaxWidth().padding(vertical = 8.dp)
+                    )
+                } else {
+                    Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                        dayCalls.forEach { record ->
+                            val recordTime = SimpleDateFormat("hh:mm a", Locale.getDefault())
+                                .format(Date(record.calledAt))
+
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .background(Color(0xFFF9F9FB), RoundedCornerShape(10.dp))
+                                    .padding(10.dp),
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Column {
+                                    Text(text = record.name, fontSize = 13.sp, fontWeight = FontWeight.SemiBold, color = Color(0xFF1C1C1E))
+                                    Text(text = "Duration: ${CallManager.formatDuration(record.duration)}", fontSize = 11.sp, color = Color(0xFF6C6C70))
+                                }
+                                Column(horizontalAlignment = Alignment.End) {
+                                    Text(text = recordTime, fontSize = 11.sp, color = Color(0xFFAEAEB2))
+                                    Text(
+                                        text = record.status,
+                                        fontSize = 10.sp,
+                                        fontWeight = FontWeight.Bold,
+                                        color = when (record.status) {
+                                            "Connected" -> Color(0xFF34C759)
+                                            "Interested" -> Color(0xFFFF7A00)
+                                            "Busy" -> Color(0xFFFF9500)
+                                            else -> Color(0xFFFF3B30)
+                                        }
+                                    )
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+fun TopStatsCard(icon: androidx.compose.ui.graphics.vector.ImageVector, backgroundColor: Color, text: String) {
+    Card(
+        shape = RoundedCornerShape(14.dp),
+        colors = CardDefaults.cardColors(containerColor = backgroundColor),
+        modifier = Modifier
+            .fillMaxWidth()
+            .height(82.dp)
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxSize()
+                .padding(8.dp),
+            horizontalAlignment = Alignment.CenterHorizontally,
+            verticalArrangement = Arrangement.Center
+        ) {
+            Icon(icon, contentDescription = null, tint = Color.White, modifier = Modifier.size(20.dp))
+            Spacer(modifier = Modifier.height(6.dp))
+            Text(
+                text = text,
+                color = Color.White,
+                fontSize = 11.sp,
+                fontWeight = FontWeight.Bold,
+                textAlign = TextAlign.Center,
+                lineHeight = 13.sp
+            )
+        }
+    }
+}
+
+@Composable
+fun LegendDot(color: Color, label: String) {
+    Row(verticalAlignment = Alignment.CenterVertically) {
+        Box(
+            modifier = Modifier
+                .size(8.dp)
+                .clip(CircleShape)
+                .background(color)
+        )
+        Spacer(modifier = Modifier.width(4.dp))
+        Text(text = label, fontSize = 10.sp, color = Color(0xFF6C6C70))
+    }
+}
+
+@Composable
+fun InfoRow(iconText: String, title: String, subtitle: String, tintColor: Color) {
+    Row(
+        modifier = Modifier.fillMaxWidth(),
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        Box(
+            modifier = Modifier
+                .size(36.dp)
+                .clip(CircleShape)
+                .background(tintColor.copy(alpha = 0.12f)),
+            contentAlignment = Alignment.Center
+        ) {
+            Text(text = iconText, fontSize = 16.sp)
+        }
+        Spacer(modifier = Modifier.width(12.dp))
+        Column {
+            Text(text = title, fontSize = 11.sp, color = Color(0xFFAEAEB2))
+            Text(text = subtitle, fontSize = 13.sp, fontWeight = FontWeight.SemiBold, color = Color(0xFF1C1C1E))
+        }
     }
 }

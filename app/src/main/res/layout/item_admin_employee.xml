@@ -66,6 +66,16 @@
                     android:singleLine="true"
                     android:ellipsize="end"/>
 
+                <!-- Live Work Status -->
+                <TextView
+                    android:id="@+id/tvEmployeeStatus"
+                    android:layout_width="wrap_content"
+                    android:layout_height="wrap_content"
+                    android:textSize="11sp"
+                    android:textStyle="bold"
+                    android:layout_marginTop="3dp"
+                    android:visibility="gone"/>
+
                 <!-- TL Badge -->
                 <TextView
                     android:id="@+id/tvTlBadge"

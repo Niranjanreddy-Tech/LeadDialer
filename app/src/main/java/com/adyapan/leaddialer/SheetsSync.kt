@@ -359,6 +359,21 @@ object SheetsSync {
      * Returns true if GAS confirmed success, false if network/GAS error
      * (caller should fall back to opening the email app).
      */
+    private fun getSortedJsonString(json: org.json.JSONObject): String {
+        val keys = mutableListOf<String>()
+        val it = json.keys()
+        while (it.hasNext()) {
+            keys.add(it.next())
+        }
+        keys.sort() // Sort keys alphabetically
+
+        val sortedJson = org.json.JSONObject()
+        for (k in keys) {
+            sortedJson.put(k, json.get(k))
+        }
+        return sortedJson.toString()
+    }
+
     suspend fun sendLeaveEmail(
         adminEmail: String,
         empName: String,
@@ -372,7 +387,7 @@ object SheetsSync {
     ): Boolean {
         return withContext(Dispatchers.IO) {
             try {
-                val body = JSONObject().apply {
+                val json = org.json.JSONObject().apply {
                     put("type", "leaveEmail")
                     put("adminEmail", adminEmail)
                     put("empName", empName)
@@ -383,7 +398,8 @@ object SheetsSync {
                     put("toDate", toDate)
                     put("reason", reason)
                     put("documentUrl", documentUrl)
-                }.toString()
+                }
+                val body = getSortedJsonString(json)
 
                 val result = postToScript(body)
                 Log.d(TAG, "sendLeaveEmail via GAS: success=$result")
@@ -416,7 +432,7 @@ object SheetsSync {
     ): Boolean {
         return withContext(Dispatchers.IO) {
             try {
-                val body = JSONObject().apply {
+                val json = org.json.JSONObject().apply {
                     put("type",      "leaveStatusEmail")
                     put("empEmail",  empEmail)
                     put("empName",   empName)
@@ -424,7 +440,8 @@ object SheetsSync {
                     put("fromDate",  fromDate)
                     put("toDate",    toDate)
                     put("status",    newStatus)
-                }.toString()
+                }
+                val body = getSortedJsonString(json)
 
                 val result = postToScript(body)
                 Log.d(TAG, "sendLeaveStatusEmail via GAS: success=$result")
@@ -434,6 +451,7 @@ object SheetsSync {
                 false
             }
         }
+
     }
 
 
@@ -447,7 +465,7 @@ object SheetsSync {
                 requestMethod = "POST"
                 doOutput = true
                 connectTimeout = 15000
-                readTimeout = 15000
+                readTimeout    = 15000
                 instanceFollowRedirects = true   //  302 redirect follow karega
                 setRequestProperty("Content-Type", "application/json")
                 setRequestProperty("X-Auth-Token", signature)   //  HMAC auth header
@@ -455,28 +473,47 @@ object SheetsSync {
             }
 
             val responseCode = conn.responseCode
-            val responseBody = conn.inputStream.bufferedReader().readText()
+
+            // ── Read body (use errorStream for 4xx/5xx so we don't crash) ────
+            val responseBody = try {
+                if (responseCode in 200..399) {
+                    conn.inputStream.bufferedReader().readText()
+                } else {
+                    // 4xx / 5xx — read error stream for details
+                    conn.errorStream?.bufferedReader()?.readText() ?: ""
+                }
+            } catch (e: Exception) {
+                conn.errorStream?.bufferedReader()?.readText() ?: "stream-error: ${e.message}"
+            }
             conn.disconnect()
 
-            Log.d(TAG, "postToScript code=$responseCode body=$responseBody")
+            Log.d(TAG, "postToScript: code=$responseCode body=${responseBody.take(400)}")
 
-            //  200 ya 302 dono accept karo
-            val ok = responseCode in 200..299 || responseCode in 300..399
+            if (responseCode !in 200..399) {
+                Log.e(TAG, "postToScript FAILED: HTTP $responseCode — $responseBody")
+                return false
+            }
 
             //  GAS response mein "success:true" check karo
-            if (ok) {
-                try {
-                    JSONObject(responseBody).optBoolean("success", false)
-                } catch (e: Exception) {
-                    ok
+            try {
+                val success = JSONObject(responseBody).optBoolean("success", false)
+                if (!success) {
+                    val msg = try { JSONObject(responseBody).optString("error", "no error field") } catch (_: Exception) { responseBody }
+                    Log.e(TAG, "postToScript GAS returned success=false: $msg")
                 }
-            } else false
+                success
+            } catch (e: Exception) {
+                // Response was not JSON — treat HTTP 200 as success
+                Log.w(TAG, "postToScript: non-JSON response (treating as success): $responseBody")
+                responseCode in 200..299
+            }
 
         } catch (e: Exception) {
-            Log.e(TAG, "postToScript error: ${e.message}")
+            Log.e(TAG, "postToScript exception: ${e.javaClass.simpleName} — ${e.message}")
             false
         }
     }
+
 
     suspend fun adminSyncEmployeeToTl(
         context: Context,

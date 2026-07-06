@@ -7,6 +7,7 @@ plugins {
     id ("kotlin-parcelize")
     alias(libs.plugins.google.gms.google.services)
     id("org.jetbrains.kotlin.plugin.compose") version "2.0.21"
+    id("com.google.firebase.crashlytics")
 }
 
 val keystorePropertiesFile = rootProject.file("keystore.properties")
@@ -25,8 +26,8 @@ android {
         applicationId = "com.adyapan.leaddialer"
         minSdk = 26
         targetSdk = 36
-        versionCode = 8
-        versionName = "1.0.8"
+        versionCode = 12
+        versionName = "1.1.2"
 
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
 
@@ -40,7 +41,6 @@ android {
         buildConfigField("String", "GAS_SECRET_TOKEN",
             "\"${System.getenv("GAS_SECRET_TOKEN") ?: "adyapan-crm-secret-2026-hmac-key"}\"")
     }
-
     signingConfigs {
         create("release") {
             if (keystorePropertiesFile.exists()) {
@@ -48,10 +48,15 @@ android {
                 keyPassword   = keystoreProperties["keyPassword"]   as String
                 storeFile     = file(keystoreProperties["storeFile"] as String)
                 storePassword = keystoreProperties["storePassword"] as String
+            } else {
+                // Fallback to debug keystore for local development builds
+                keyAlias      = "androiddebugkey"
+                keyPassword   = "android"
+                storeFile     = file(System.getProperty("user.home") + "/.android/debug.keystore")
+                storePassword = "android"
             }
         }
     }
-
     buildTypes {
         release {
             // 🔒 SECURITY FIX: Enable R8 code shrinking + obfuscation in release
@@ -123,6 +128,7 @@ dependencies {
     // 🔒 SECURITY FIX: Firebase App Check with Play Integrity
     implementation("com.google.firebase:firebase-appcheck-playintegrity")
     implementation("com.google.firebase:firebase-appcheck-debug") // debug builds only
+    implementation("com.google.firebase:firebase-crashlytics-ktx")  // Crash reporting
 
     implementation("androidx.biometric:biometric:1.1.0")
     implementation("androidx.security:security-crypto:1.1.0-alpha06")
@@ -167,6 +173,7 @@ dependencies {
     implementation("androidx.compose.ui:ui-tooling-preview")
     implementation("androidx.compose.material3:material3")
     implementation("androidx.compose.material:material-icons-extended")
+    implementation("androidx.compose.ui:ui-text-google-fonts")
     implementation("androidx.compose.runtime:runtime-livedata")
     implementation("androidx.lifecycle:lifecycle-viewmodel-compose")
     implementation("androidx.activity:activity-compose:1.9.3")

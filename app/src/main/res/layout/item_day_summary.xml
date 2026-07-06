@@ -18,10 +18,11 @@
         android:gravity="center_vertical"
         android:padding="16dp">
 
+        <!-- Date column -->
         <LinearLayout
             android:layout_width="0dp"
             android:layout_height="wrap_content"
-            android:layout_weight="1.2"
+            android:layout_weight="2"
             android:orientation="vertical">
 
             <TextView
@@ -42,7 +43,7 @@
                 android:fontFamily="@font/poppins_regular"/>
         </LinearLayout>
 
-        <!-- Stats columns -->
+        <!-- Dials column only -->
         <LinearLayout
             android:layout_width="0dp"
             android:layout_height="wrap_content"
@@ -56,64 +57,29 @@
                 android:layout_height="wrap_content"
                 android:text="0"
                 android:textColor="#8B5CF6"
-                android:textSize="18sp"
+                android:textSize="22sp"
                 android:fontFamily="@font/poppins_bold"/>
 
             <TextView
                 android:layout_width="wrap_content"
                 android:layout_height="wrap_content"
-                android:text="Dials"
+                android:text="Total Calls"
                 android:textColor="#64748B"
                 android:textSize="11sp"/>
         </LinearLayout>
 
-        <LinearLayout
+        <!-- Hidden views kept to avoid adapter crash (visibility=gone) -->
+        <TextView
+            android:id="@+id/tvDayConnected"
             android:layout_width="0dp"
-            android:layout_height="wrap_content"
-            android:layout_weight="1"
-            android:orientation="vertical"
-            android:gravity="center">
+            android:layout_height="0dp"
+            android:visibility="gone"/>
 
-            <TextView
-                android:id="@+id/tvDayConnected"
-                android:layout_width="wrap_content"
-                android:layout_height="wrap_content"
-                android:text="0"
-                android:textColor="#10B981"
-                android:textSize="18sp"
-                android:fontFamily="@font/poppins_bold"/>
-
-            <TextView
-                android:layout_width="wrap_content"
-                android:layout_height="wrap_content"
-                android:text="Connected"
-                android:textColor="#64748B"
-                android:textSize="11sp"/>
-        </LinearLayout>
-
-        <LinearLayout
+        <TextView
+            android:id="@+id/tvDaySales"
             android:layout_width="0dp"
-            android:layout_height="wrap_content"
-            android:layout_weight="1"
-            android:orientation="vertical"
-            android:gravity="center">
-
-            <TextView
-                android:id="@+id/tvDaySales"
-                android:layout_width="wrap_content"
-                android:layout_height="wrap_content"
-                android:text="0"
-                android:textColor="#FF6A00"
-                android:textSize="18sp"
-                android:fontFamily="@font/poppins_bold"/>
-
-            <TextView
-                android:layout_width="wrap_content"
-                android:layout_height="wrap_content"
-                android:text="Sales"
-                android:textColor="#64748B"
-                android:textSize="11sp"/>
-        </LinearLayout>
+            android:layout_height="0dp"
+            android:visibility="gone"/>
 
     </LinearLayout>
 </androidx.cardview.widget.CardView>

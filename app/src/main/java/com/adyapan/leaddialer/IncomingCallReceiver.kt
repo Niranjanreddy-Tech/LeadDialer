@@ -35,6 +35,7 @@ class IncomingCallReceiver : BroadcastReceiver() {
 
         // Static — survive across short-lived BroadcastReceiver instances
         @Volatile private var lastState  = TelephonyManager.CALL_STATE_IDLE
+        @Volatile private var incomingPopupShownForTimestamp = 0L
     }
 
     override fun onReceive(context: Context, intent: Intent) {
@@ -84,12 +85,17 @@ class IncomingCallReceiver : BroadcastReceiver() {
                 // If KEY_PENDING is true → this OFFHOOK is for OUR outgoing call,
                 // regardless of whether wasRinging was briefly set by the SIM picker.
                 if (isPending) {
-                    val now = System.currentTimeMillis()
-                    prefs.edit()
-                        .putBoolean(CallManager.KEY_CONNECTED, true)
-                        .putLong(CallManager.KEY_OFFHOOK_TIME, now)   // ← record real connect time
-                        .apply()
-                    Log.d(TAG, "OFFHOOK (our outgoing call, isPending=true) — KEY_CONNECTED=true, KEY_OFFHOOK_TIME=$now")
+                    val alreadyConnected = prefs.getBoolean(CallManager.KEY_CONNECTED, false)
+                    if (!alreadyConnected) {
+                        val now = System.currentTimeMillis()
+                        prefs.edit()
+                            .putBoolean(CallManager.KEY_CONNECTED, true)
+                            .putLong(CallManager.KEY_OFFHOOK_TIME, now)   // ← record real connect time
+                            .apply()
+                        Log.d(TAG, "OFFHOOK (our outgoing call, isPending=true) — KEY_CONNECTED=true, KEY_OFFHOOK_TIME=$now")
+                    } else {
+                        Log.d(TAG, "OFFHOOK ignored — call already connected (KEY_CONNECTED=true)")
+                    }
                 } else if (!wasRinging) {
                     // No KEY_PENDING and no RINGING → shouldn't happen, but handle defensively
                     Log.d(TAG, "OFFHOOK with no pending call and no ringing — ignoring")
@@ -117,8 +123,30 @@ class IncomingCallReceiver : BroadcastReceiver() {
                         launchCallPopup(context, prefs, actualEnd)
 
                     } else {
-                        // Incoming call ended or edge case — cleanup only
-                        Log.d(TAG, "IDLE after OFFHOOK but KEY_CONNECTED=false — incoming call ended, no popup")
+                        // KEY_CONNECTED = false means either:
+                        // (a) Race condition: handleIncomingCall() coroutine hadn't finished
+                        //     before OFFHOOK fired, so KEY_CONNECTED was never set.
+                        // (b) True edge case.
+                        //
+                        // FIX: If we have saved incoming lead info in prefs, use it directly
+                        // rather than doing a Room DB lookup (which may fail if lead isn't synced).
+                        val isIncomingLead = prefs.getBoolean("is_incoming_call", false)
+                        val savedPhone     = prefs.getString("call_phone", "") ?: ""
+
+                        if (isIncomingLead && savedPhone.isNotBlank()) {
+                            // Incoming lead call — launch popup using saved lead prefs
+                            val actualEnd = System.currentTimeMillis()
+                            prefs.edit()
+                                .putLong(CallManager.KEY_ACTUAL_END, actualEnd)
+                                .putBoolean(CallManager.KEY_CONNECTED, false)
+                                .apply()
+                            Log.d(TAG, "IDLE: incoming lead (race-condition path) → launchCallPopup from prefs")
+                            launchCallPopup(context, prefs, actualEnd)
+                        } else {
+                            // Unknown call ended — fall back to call log check
+                            Log.d(TAG, "IDLE after OFFHOOK but KEY_CONNECTED=false — checking call log")
+                            checkIncomingCallLogAndShowPopup(context)
+                        }
                     }
                 } else {
                     // IDLE without OFFHOOK = call rejected / SIM picker cancelled / missed call
@@ -139,10 +167,14 @@ class IncomingCallReceiver : BroadcastReceiver() {
                     }
                 }
 
-                // Reset state flags on IDLE
+                // Reset ALL call state flags on IDLE so the NEXT call from any number (including
+                // same number) starts completely fresh. call_phone must be cleared here —
+                // launchCallPopup() has already read it before reaching this block.
                 prefs.edit()
                     .putBoolean("was_offhook", false)
                     .putBoolean("was_ringing", false)
+                    .remove("call_phone")               // ← allow same number to call again
+                    .putBoolean("is_incoming_call", false)
                     .apply()
             }
         }
@@ -231,6 +263,20 @@ class IncomingCallReceiver : BroadcastReceiver() {
                 .putLong(CallManager.KEY_OFFHOOK_TIME, 0L)
                 .putBoolean(CallManager.KEY_CONNECTED, false)
                 .apply()
+
+            // Remove the preliminary auto-log record since this was a false trigger
+            if (phone.isNotBlank()) {
+                val callStartTime = prefs.getLong("call_start_time", 0L)
+                CoroutineScope(Dispatchers.IO).launch {
+                    try {
+                        val dao = AppDatabase.getInstance(context).callRecordDao()
+                        dao.deleteByPhoneAndTime(phone.filter { it.isDigit() }, callStartTime)
+                        Log.d(TAG, "AUTO-LOG: false-trigger record deleted for $phone")
+                    } catch (e: Exception) {
+                        Log.w(TAG, "AUTO-LOG: could not delete false-trigger record: ${e.message}")
+                    }
+                }
+            }
             return
         }
 
@@ -252,13 +298,102 @@ class IncomingCallReceiver : BroadcastReceiver() {
             status    = "Pending"
         )
 
-        // Launch CallPopupActivity — always shows, even when app is in background
-        val intent = Intent(context, CallPopupActivity::class.java).apply {
-            flags = Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP
-            putExtra("call_record", record)
-            putExtra("called_at_str", calledAtStr)   // human-readable time string
+        // ── AUTO-LOG: Update the preliminary record with real duration ──────────
+        // The preliminary record was saved with duration=0 and status="Dialed" when
+        // the call was initiated. Now we update it with the actual duration.
+        // Status stays "Dialed" until employee fills the popup.
+        CoroutineScope(Dispatchers.IO).launch {
+            try {
+                val dao = AppDatabase.getInstance(context).callRecordDao()
+                val cleanPhone = phone.filter { it.isDigit() }
+                val autoStatus = if (duration > 0L) "Dialed" else "Not Answered"
+                dao.updateDurationAndStatus(cleanPhone, calledAt, duration, autoStatus)
+                Log.d(TAG, "AUTO-LOG: updated record duration=${duration}s status=$autoStatus for $name")
+
+                // Also push updated record to Firebase (dailyStats + callRecords)
+                try {
+                    FirestoreSource.saveCallRecord(record.copy(status = autoStatus))
+                } catch (fe: Exception) {
+                    Log.w(TAG, "AUTO-LOG: Firebase push failed (will retry on next sync): ${fe.message}")
+                }
+            } catch (e: Exception) {
+                Log.e(TAG, "AUTO-LOG: failed to update preliminary record: ${e.message}")
+            }
         }
-        context.startActivity(intent)
-        Log.d(TAG, "Successfully launched popup activity immediately.")
+
+        // Fire popup via CallPopupNotifier — works on ALL Android 8+ including
+        // Android 10+ where direct startActivity() from background is blocked.
+        CallPopupNotifier.show(context, record, calledAtStr)
+        Log.d(TAG, "CallPopupNotifier.show() fired for ${record.name} | ${record.duration}s")
+    }
+
+    private fun checkIncomingCallLogAndShowPopup(context: Context) {
+        CoroutineScope(Dispatchers.IO).launch {
+            kotlinx.coroutines.delay(800)
+            try {
+                val resolver = context.contentResolver
+                val cursor = resolver.query(
+                    android.provider.CallLog.Calls.CONTENT_URI,
+                    arrayOf(
+                        android.provider.CallLog.Calls.NUMBER,
+                        android.provider.CallLog.Calls.DURATION,
+                        android.provider.CallLog.Calls.DATE,
+                        android.provider.CallLog.Calls.TYPE
+                    ),
+                    null, null,
+                    "${android.provider.CallLog.Calls.DATE} DESC LIMIT 1"
+                )
+                cursor?.use {
+                    if (it.moveToFirst()) {
+                        val numberIdx = it.getColumnIndex(android.provider.CallLog.Calls.NUMBER)
+                        val durationIdx = it.getColumnIndex(android.provider.CallLog.Calls.DURATION)
+                        val dateIdx = it.getColumnIndex(android.provider.CallLog.Calls.DATE)
+                        val typeIdx = it.getColumnIndex(android.provider.CallLog.Calls.TYPE)
+
+                        if (numberIdx >= 0 && durationIdx >= 0 && dateIdx >= 0 && typeIdx >= 0) {
+                            val number = it.getString(numberIdx) ?: ""
+                            val duration = it.getLong(durationIdx)
+                            val timestamp = it.getLong(dateIdx)
+                            val callType = it.getInt(typeIdx)
+
+                            val now = System.currentTimeMillis()
+                            val callEndTime = timestamp + (duration * 1000L)
+                            if (callType == android.provider.CallLog.Calls.INCOMING_TYPE && duration > 0L && Math.abs(now - callEndTime) < 20000L) {
+                                if (timestamp <= incomingPopupShownForTimestamp) return@launch
+                                val cleanNum = number.filter { c -> c.isDigit() }
+                                if (cleanNum.length >= 10) {
+                                    val db = AppDatabase.getInstance(context)
+                                    val lead = db.leadDao().getAllOnce().firstOrNull { l ->
+                                        val stored = l.phone.filter { c -> c.isDigit() }
+                                        stored.takeLast(10) == cleanNum.takeLast(10)
+                                    }
+                                    if (lead != null) {
+                                        incomingPopupShownForTimestamp = timestamp
+                                        Log.d(TAG, "Incoming lead call ended: ${lead.name} | ${duration}s")
+                                        val timeFmt = SimpleDateFormat("hh:mm a", Locale.getDefault())
+                                        val calledAtStr = timeFmt.format(Date(timestamp))
+
+                                        val record = CallRecord(
+                                            phone = lead.phone,
+                                            name = lead.name,
+                                            duration = duration,
+                                            calledAt = timestamp,
+                                            status = "Pending"
+                                        )
+
+                                        withContext(Dispatchers.Main) {
+                                            CallPopupNotifier.show(context, record, calledAtStr)
+                                            Log.d(TAG, "CallPopupNotifier.show() fired for incoming: ${lead.name}")
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            } catch (e: Exception) {
+                Log.e(TAG, "checkIncomingCallLogAndShowPopup error: ${e.message}")
+            }
+        }
     }
 }

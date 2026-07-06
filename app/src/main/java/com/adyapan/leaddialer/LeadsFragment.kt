@@ -96,10 +96,10 @@ class LeadsFragment : Fragment() {
                 if (tab != null) {
                     if (idx == selectedIdx) {
                         tab.setBackgroundResource(R.drawable.bg_tab_active_orange)
-                        tab.setTextColor(0xFFFFFFFF.toInt())
+                        tab.setTextColor(0xFF1C1C1E.toInt())
                     } else {
                         tab.setBackgroundResource(R.drawable.bg_tab_inactive)
-                        tab.setTextColor(0xFF374151.toInt())
+                        tab.setTextColor(0xFF6C6C70.toInt())
                     }
                 }
             }
@@ -186,19 +186,7 @@ class LeadsFragment : Fragment() {
     }
 
     private fun refreshCacheIfNeeded(leads: List<Lead>) {
-        val cacheAge = CalledNumbersCache.getAge(requireContext())
-        if (cacheAge > 5 * 60 * 1000L) {
-            lifecycleScope.launch(Dispatchers.IO) {
-                try {
-                    val phones  = leads.map { it.phone }
-                    val results = SheetsSync.fetchAllCalledNumbers(requireContext(), phones)
-                    CalledNumbersCache.save(requireContext(), results)
-                    Log.d(TAG, "Cache refreshed — ${results.size} phones")
-                } catch (e: Exception) {
-                    Log.e(TAG, "Cache refresh error: ${e.message}")
-                }
-            }
-        }
+        // Redundant - call check has been bypassed. Empty to save Google Sheet API limits.
     }
 
     private fun showManualDialDialog() {
@@ -238,73 +226,7 @@ class LeadsFragment : Fragment() {
     }
 
     private fun startAutoRefresh() {
-
-        lifecycleScope.launch {
-
-            while (true) {
-
-                delay(15 * 60 * 1000L)
-
-                val leads =
-                    leadViewModel.allLeads.value
-                        ?: continue
-
-                try {
-
-                    // CACHE REFRESH
-
-                    val phones =
-                        leads.map { it.phone }
-
-                    val results =
-                        withContext(Dispatchers.IO) {
-
-                            SheetsSync.fetchAllCalledNumbers(
-                                requireContext(),
-                                phones
-                            )
-                        }
-
-                    CalledNumbersCache.save(
-                        requireContext(),
-                        results
-                    )
-
-                    // AUTO GOOGLE SHEETS SYNC
-
-                    withContext(Dispatchers.IO) {
-
-                        SheetsSync.syncAllLeads(
-                            requireContext(),
-                            leads
-                        )
-
-                        val allRecords =
-                            AppDatabase
-                                .getInstance(requireContext())
-                                .callRecordDao()
-                                .getAllOnce()
-
-                        SheetsSync.syncCallRecords(
-                            requireContext(),
-                            allRecords
-                        )
-                    }
-
-                    Log.d(
-                        TAG,
-                        "Auto sync completed"
-                    )
-
-                } catch (e: Exception) {
-
-                    Log.e(
-                        TAG,
-                        "Auto refresh error: ${e.message}"
-                    )
-                }
-            }
-        }
+        // Disabled - background batch sync on calls is sufficient. Empty to save API limits.
     }
 
     override fun onResume() {
@@ -321,100 +243,11 @@ class LeadsFragment : Fragment() {
             requireContext(), Manifest.permission.CALL_PHONE
         ) == PackageManager.PERMISSION_GRANTED
 
-        val cached = CalledNumbersCache.check(requireContext(), lead.phone)
-
-        if (cached != null) {
-            Log.d(TAG, "Cache hit for ${lead.phone}")
-            if (cached.called) {
-                showAlreadyCalledWarning(lead, cached, hasPerm)
-            } else {
-                if (hasPerm) handleFirstCallAttendance(lead)
-                else callPermissionLauncher.launch(Manifest.permission.CALL_PHONE)
-            }
-        } else {
-            Log.d(TAG, "Cache miss — fetching for ${lead.phone}")
-            Toast.makeText(requireContext(), "Checking...", Toast.LENGTH_SHORT).show()
-
-            lifecycleScope.launch {
-                val result = withContext(Dispatchers.IO) {
-                    SheetsSync.checkIfAlreadyCalled(lead.phone)
-                }
-                if (!isAdded) return@launch
-
-                if (result.called) {
-                    showAlreadyCalledWarning(lead, result, hasPerm)
-                } else {
-                    if (hasPerm) handleFirstCallAttendance(lead)
-                    else callPermissionLauncher.launch(Manifest.permission.CALL_PHONE)
-                }
-            }
-        }
+        if (hasPerm) handleFirstCallAttendance(lead)
+        else callPermissionLauncher.launch(Manifest.permission.CALL_PHONE)
     }
 
 
-    private fun proceedWithCall(lead: Lead, hasPerm: Boolean) {
-        val cached = CalledNumbersCache.check(requireContext(), lead.phone)
-        if (cached != null && cached.called) {
-            showAlreadyCalledWarning(lead, cached, hasPerm)
-        } else {
-            if (hasPerm) handleFirstCallAttendance(lead)
-            else callPermissionLauncher.launch(Manifest.permission.CALL_PHONE)
-        }
-    }
-
-
-    private fun showAlreadyCalledWarning(
-        lead    : Lead,
-        result  : CallCheckResult,
-        hasPerm : Boolean
-    ) {
-        if (!isAdded) return
-
-        val callerName = result.calledBy
-            .ifBlank { lead.calledBy }
-            .ifBlank { "Someone" }
-
-        AlertDialog.Builder(requireContext())
-            .setTitle("Call Already Made!")
-            .setMessage(
-                "${lead.name}\n ${lead.phone}\n\n" +
-                "Called By: $callerName\n" +
-                "Status: ${result.status.ifBlank { lead.status }}\n\n" +
-                "Do you still want to make the call?"
-            )
-            .setPositiveButton("Call Anyway") { _, _ ->
-                if (ContextCompat.checkSelfPermission(requireContext(), Manifest.permission.CALL_PHONE) == PackageManager.PERMISSION_GRANTED) {
-                    handleFirstCallAttendance(lead)
-                } else {
-                    callPermissionLauncher.launch(Manifest.permission.CALL_PHONE)
-                }
-            }
-            .setNegativeButton("Skip") { _, _ ->
-                val updatedLead = lead.copy(
-                    status = result.status.ifBlank { lead.status },
-                    notes  = "Already called by: $callerName | Status: ${result.status.ifBlank { lead.status }}"
-                )
-                leadViewModel.updateLeadDirectly(updatedLead)
-
-                lifecycleScope.launch(Dispatchers.IO) {
-                    try {
-                        val allLeads = withContext(Dispatchers.Main) {
-                            leadViewModel.allLeads.value ?: emptyList()
-                        }
-                        SheetsSync.syncAllLeads(requireContext(), allLeads)
-                    } catch (e: Exception) {
-                        Log.e(TAG, "Sync error: ${e.message}")
-                    }
-                }
-
-                Toast.makeText(
-                    requireContext(),
-                    "$callerName has already made the call",
-                    Toast.LENGTH_LONG
-                ).show()
-            }
-            .show()
-    }
 
 
     private fun handleFirstCallAttendance(lead: Lead) {

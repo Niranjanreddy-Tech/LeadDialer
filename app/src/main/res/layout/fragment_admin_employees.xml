@@ -316,7 +316,54 @@
             android:background="@drawable/bg_inactive_tab"/>
     </LinearLayout>
 
+    <!-- Day History Refresh Bar (visible only when Day History tab is active) -->
+    <LinearLayout
+        android:id="@+id/layoutDayHistoryRefresh"
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:orientation="horizontal"
+        android:gravity="end|center_vertical"
+        android:paddingStart="16dp"
+        android:paddingEnd="16dp"
+        android:paddingTop="6dp"
+        android:paddingBottom="4dp"
+        android:visibility="gone">
+
+        <TextView
+            android:id="@+id/tvDayHistoryHint"
+            android:layout_width="0dp"
+            android:layout_height="wrap_content"
+            android:layout_weight="1"
+            android:text="Showing today's data"
+            android:textSize="12sp"
+            android:textColor="#64748B"
+            android:fontFamily="@font/poppins_regular"/>
+
+        <ProgressBar
+            android:id="@+id/pbDayHistoryRefresh"
+            android:layout_width="20dp"
+            android:layout_height="20dp"
+            android:layout_marginEnd="8dp"
+            android:visibility="gone"/>
+
+        <TextView
+            android:id="@+id/btnRefreshDayHistory"
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:text="🔄 Refresh"
+            android:textSize="12sp"
+            android:fontFamily="@font/poppins_semibold"
+            android:textColor="#3B82F6"
+            android:paddingTop="6dp"
+            android:paddingBottom="6dp"
+            android:paddingStart="12dp"
+            android:paddingEnd="12dp"
+            android:background="@drawable/bg_inactive_tab"/>
+
+    </LinearLayout>
+
     <!-- Content Frame to hold lists -->
+
     <FrameLayout
         android:layout_width="match_parent"
         android:layout_height="match_parent">

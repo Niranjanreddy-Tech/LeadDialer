@@ -4,7 +4,7 @@
     xmlns:app="http://schemas.android.com/apk/res-auto"
     android:layout_width="match_parent"
     android:layout_height="match_parent"
-    android:background="#F7F8FA">
+    android:background="#EDEEF5">
 
     <LinearLayout
         android:layout_width="match_parent"
@@ -12,31 +12,29 @@
         android:orientation="vertical">
 
         <!-- Search Bar -->
-        <androidx.cardview.widget.CardView
+        <FrameLayout
             android:layout_width="match_parent"
-            android:layout_height="50dp"
-            android:layout_marginStart="14dp"
-            android:layout_marginEnd="14dp"
-            android:layout_marginTop="14dp"
-            android:layout_marginBottom="8dp"
-            app:cardCornerRadius="25dp"
-            app:cardElevation="3dp"
-            app:cardBackgroundColor="#FFFFFF">
+            android:layout_height="48dp"
+            android:layout_marginStart="16dp"
+            android:layout_marginEnd="16dp"
+            android:layout_marginTop="16dp"
+            android:layout_marginBottom="12dp"
+            android:background="@drawable/bg_search_bar">
 
             <LinearLayout
                 android:layout_width="match_parent"
                 android:layout_height="match_parent"
                 android:gravity="center_vertical"
                 android:orientation="horizontal"
-                android:paddingStart="16dp"
-                android:paddingEnd="16dp">
+                android:paddingStart="14dp"
+                android:paddingEnd="14dp">
 
                 <ImageView
-                    android:layout_width="18dp"
-                    android:layout_height="18dp"
+                    android:layout_width="22dp"
+                    android:layout_height="22dp"
                     android:src="@android:drawable/ic_menu_search"
-                    android:layout_marginEnd="10dp"
-                    app:tint="#9CA3AF"/>
+                    android:layout_marginEnd="8dp"
+                    app:tint="#AEAEB2"/>
 
                 <EditText
                     android:id="@+id/etSearch"
@@ -44,13 +42,13 @@
                     android:layout_height="wrap_content"
                     android:background="@android:color/transparent"
                     android:hint="Search by name or number..."
-                    android:textSize="14sp"
-                    android:textColor="#111827"
-                    android:textColorHint="#9CA3AF"
+                    android:textSize="15sp"
+                    android:textColor="#1C1C1E"
+                    android:textColorHint="#AEAEB2"
                     android:fontFamily="@font/poppins_regular"
                     android:singleLine="true"/>
             </LinearLayout>
-        </androidx.cardview.widget.CardView>
+        </FrameLayout>
 
         <!-- Filter Tabs — horizontal scroll -->
         <HorizontalScrollView

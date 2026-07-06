@@ -5,7 +5,7 @@
     android:id="@+id/rootLayout"
     android:layout_width="match_parent"
     android:layout_height="match_parent"
-    android:background="@color/app_bg">
+    android:background="@drawable/bg_splash_gradient">
 
     <ImageView
         android:id="@+id/glowBehind"
@@ -19,51 +19,79 @@
         app:layout_constraintEnd_toEndOf="parent"
         app:layout_constraintVertical_bias="0.45" />
 
-    <ImageView
-        android:id="@+id/splashMascot"
-        android:layout_width="0dp"
-        android:layout_height="0dp"
-        android:src="@drawable/img46"
-        android:scaleType="fitCenter"
-        android:adjustViewBounds="true"
+    <!-- Circular Brand Logo Card (Transparent and fit) -->
+    <FrameLayout
+        android:id="@+id/logoCard"
+        android:layout_width="100dp"
+        android:layout_height="100dp"
+        android:layout_marginTop="56dp"
         app:layout_constraintTop_toTopOf="parent"
-        app:layout_constraintBottom_toBottomOf="parent"
-        app:layout_constraintStart_toStartOf="parent"
-        app:layout_constraintEnd_toEndOf="parent"
-        app:layout_constraintWidth_percent="0.95"
-        app:layout_constraintHeight_percent="0.82"
-        app:layout_constraintVertical_bias="0.42"
-        app:layout_constraintDimensionRatio="" />
-
-    <!-- Hidden brand group — kept for code compatibility (visibility GONE) -->
-    <LinearLayout
-        android:id="@+id/brandGroup"
-        android:layout_width="wrap_content"
-        android:layout_height="wrap_content"
-        android:orientation="vertical"
-        android:gravity="center"
-        android:visibility="gone"
-        app:layout_constraintTop_toBottomOf="@+id/splashMascot"
         app:layout_constraintStart_toStartOf="parent"
         app:layout_constraintEnd_toEndOf="parent">
 
         <ImageView
             android:id="@+id/logoBall"
-            android:layout_width="0dp"
-            android:layout_height="0dp"
+            android:layout_width="match_parent"
+            android:layout_height="match_parent"
             android:src="@drawable/adyapan1"
-            android:scaleType="fitCenter"
-            android:adjustViewBounds="true" />
+            android:scaleType="fitCenter" />
+    </FrameLayout>
 
-        <TextView
-            android:id="@+id/taglineText"
-            android:layout_width="wrap_content"
-            android:layout_height="wrap_content"
-            android:text="Smart CRM · Lead Dialer"
-            android:textColor="#888888"
-            android:textSize="13sp" />
+    <!-- Center Mascot -->
+    <ImageView
+        android:id="@+id/splashMascot"
+        android:layout_width="0dp"
+        android:layout_height="250dp"
+        android:src="@android:color/transparent"
+        android:visibility="invisible"
+        android:scaleType="fitCenter"
+        app:layout_constraintTop_toBottomOf="@+id/logoCard"
+        app:layout_constraintBottom_toTopOf="@+id/tvTitle"
+        app:layout_constraintStart_toStartOf="parent"
+        app:layout_constraintEnd_toEndOf="parent"
+        app:layout_constraintWidth_percent="0.9" />
 
-    </LinearLayout>
+    <!-- Title "Adyapan" -->
+    <TextView
+        android:id="@+id/tvTitle"
+        android:layout_width="wrap_content"
+        android:layout_height="wrap_content"
+        android:text="Adyapan"
+        android:textColor="#FFFFFF"
+        android:textSize="36sp"
+        android:textStyle="bold"
+        android:letterSpacing="0.05"
+        android:fontFamily="@font/poppins_bold"
+        app:layout_constraintTop_toBottomOf="@+id/splashMascot"
+        app:layout_constraintBottom_toTopOf="@+id/tvSubtitle"
+        app:layout_constraintStart_toStartOf="parent"
+        app:layout_constraintEnd_toEndOf="parent" />
+
+    <!-- Subtitle "LEAD DIALER CRM" -->
+    <TextView
+        android:id="@+id/tvSubtitle"
+        android:layout_width="wrap_content"
+        android:layout_height="wrap_content"
+        android:layout_marginTop="6dp"
+        android:text="LEAD DIALER CRM"
+        android:textColor="#E6FF7A00"
+        android:textSize="14sp"
+        android:textStyle="bold"
+        android:letterSpacing="0.25"
+        android:fontFamily="@font/poppins_bold"
+        app:layout_constraintTop_toBottomOf="@+id/tvTitle"
+        app:layout_constraintStart_toStartOf="parent"
+        app:layout_constraintEnd_toEndOf="parent" />
+
+    <!-- Brand group hidden for compatibility (unused but layout references it) -->
+    <LinearLayout
+        android:id="@+id/brandGroup"
+        android:layout_width="wrap_content"
+        android:layout_height="wrap_content"
+        android:orientation="vertical"
+        android:visibility="gone"
+        app:layout_constraintTop_toTopOf="parent"
+        app:layout_constraintStart_toStartOf="parent" />
 
     <!-- Bottom section: pulsing dots + powered-by -->
     <LinearLayout
@@ -117,9 +145,9 @@
             android:layout_height="wrap_content"
             android:layout_marginTop="14dp"
             android:text="Powered by Adyapan"
-            android:textColor="#AAAAAA"
-            android:textSize="11sp"
-            android:letterSpacing="0.06"
+            android:textColor="#3DFFFFFF"
+            android:textSize="12sp"
+            android:letterSpacing="0.08"
             android:fontFamily="sans-serif-light" />
 
     </LinearLayout>

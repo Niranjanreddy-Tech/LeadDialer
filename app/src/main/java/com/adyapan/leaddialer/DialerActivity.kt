@@ -186,40 +186,10 @@ class DialerActivity : AppCompatActivity() {
             ActivityCompat.requestPermissions(this, arrayOf(Manifest.permission.CALL_PHONE), 101)
             return
         }
-
-        // Show checking progress
-        Toast.makeText(this, "🔍 Checking...", Toast.LENGTH_SHORT).show()
-
-        lifecycleScope.launch {
-            val result = withContext(Dispatchers.IO) {
-                SheetsSync.checkIfAlreadyCalled(number)
-            }
-
-            if (result.called) {
-                showAlreadyCalledWarning(number, result)
-            } else {
-                handleFirstCallAttendance(number)
-            }
-        }
+        handleFirstCallAttendance(number)
     }
 
-    private fun showAlreadyCalledWarning(number: String, result: CallCheckResult) {
-        val callerName = result.calledBy.ifBlank { "Someone" }
 
-        AlertDialog.Builder(this)
-            .setTitle("⚠️ Call Already Made!")
-            .setMessage(
-                "📞 Phone: $number\n\n" +
-                "👤 Called By: $callerName\n" +
-                "📊 Status: ${result.status.ifBlank { "Pending" }}\n\n" +
-                "Do you still want to make the call?"
-            )
-            .setPositiveButton("📞 Call Anyway") { _, _ ->
-                handleFirstCallAttendance(number)
-            }
-            .setNegativeButton("❌ Cancel", null)
-            .show()
-    }
 
     private fun handleFirstCallAttendance(number: String) {
         lifecycleScope.launch {

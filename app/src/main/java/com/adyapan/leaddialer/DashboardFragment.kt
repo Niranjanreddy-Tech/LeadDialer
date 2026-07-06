@@ -15,11 +15,11 @@ import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.Menu
-import androidx.compose.material.icons.filled.Notifications
 import androidx.compose.material.icons.filled.Edit
+import androidx.compose.material.icons.filled.Notifications
 import androidx.compose.material.icons.filled.Star
 import androidx.compose.material.icons.filled.TrendingUp
+import androidx.compose.material.icons.filled.Menu
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.runtime.livedata.observeAsState
@@ -76,7 +76,7 @@ class DashboardFragment : Fragment() {
 
         return ComposeView(requireContext()).apply {
             setContent {
-                MaterialTheme {
+                com.adyapan.leaddialer.ui.theme.LeadDialerTheme {
                     DashboardScreen(viewModel = viewModel, onCardClick = { status, title ->
                         (activity as? MainActivity)?.loadFragmentWithBack(
                             FilteredLeadsFragment.newInstance(status),
@@ -110,13 +110,17 @@ class DashboardFragment : Fragment() {
     }
 }
 
-// Custom Font Family setup
-private val PoppinsFamily = FontFamily(
-    Font(R.font.poppins_regular, FontWeight.Normal),
-    Font(R.font.poppins_medium, FontWeight.Medium),
-    Font(R.font.poppins_semibold, FontWeight.SemiBold),
-    Font(R.font.poppins_bold, FontWeight.Bold)
-)
+private fun android.content.Context.findActivity(): android.app.Activity? {
+    var context = this
+    while (context is android.content.ContextWrapper) {
+        if (context is android.app.Activity) return context
+        context = context.baseContext
+    }
+    return null
+}
+
+// Custom Font Family remapped to Outfit from central theme
+private val PoppinsFamily = com.adyapan.leaddialer.ui.theme.OutfitFontFamily
 
 @OptIn(ExperimentalAnimationApi::class)
 @Composable
@@ -186,8 +190,133 @@ fun DashboardScreen(
         if (cleanName.isNotEmpty()) cleanName else "User"
     }
 
-    val initials = remember(displayName) {
-        displayName.take(1).uppercase()
+    // ── Work Status State ───────────────────────────────────────────
+    var workStatus by remember { mutableStateOf("active") }          // "active" | "inactive"
+    var inactiveSinceMs by remember { mutableStateOf(0L) }
+    var showInactiveDialog by remember { mutableStateOf(false) }      // reason dialog
+    var showActiveConfirm by remember { mutableStateOf(false) }       // confirm going active
+    var reasonText by remember { mutableStateOf("") }
+    var statusLoading by remember { mutableStateOf(false) }
+
+    // Load current status from Firestore once, then listen for changes
+    DisposableEffect(uid) {
+        if (uid != null) {
+            val reg = FirebaseFirestore.getInstance()
+                .collection("users").document(uid)
+                .addSnapshotListener { snap, _ ->
+                    if (snap != null && snap.exists()) {
+                        workStatus      = snap.getString("workStatus") ?: "active"
+                        inactiveSinceMs = snap.getLong("statusChangedAtMs") ?: 0L
+                    }
+                }
+            onDispose { reg.remove() }
+        } else {
+            onDispose {}
+        }
+    }
+
+    // ── Inactive Reason Dialog ──────────────────────────────────────
+    if (showInactiveDialog) {
+        val wordCount = reasonText.trim().split("\\s+".toRegex()).filter { it.isNotEmpty() }.size
+        val canSend   = wordCount >= 3
+        AlertDialog(
+            onDismissRequest = { /* block dismiss — reason is compulsory */ },
+            title = { Text("Why are you going inactive?", fontWeight = FontWeight.Bold) },
+            text = {
+                Column {
+                    Text(
+                        "Please write a reason (min. 3 words). This is required.",
+                        fontSize = 13.sp,
+                        color = Color(0xFF64748B)
+                    )
+                    Spacer(Modifier.height(12.dp))
+                    OutlinedTextField(
+                        value = reasonText,
+                        onValueChange = { reasonText = it },
+                        label = { Text("Reason") },
+                        placeholder = { Text("e.g. Going for lunch break") },
+                        modifier = Modifier.fillMaxWidth(),
+                        minLines = 2,
+                        maxLines = 4
+                    )
+                    Spacer(Modifier.height(4.dp))
+                    Text(
+                        "$wordCount / 3 words minimum",
+                        fontSize = 11.sp,
+                        color = if (canSend) Color(0xFF16A34A) else Color(0xFF94A3B8)
+                    )
+                }
+            },
+            confirmButton = {
+                Button(
+                    onClick = {
+                        statusLoading = true
+                        val reason = reasonText.trim()
+                        val capturedSinceMs = System.currentTimeMillis()
+                        scope.launch {
+                            FirestoreSource.updateWorkStatus(
+                                status          = "inactive",
+                                reason          = reason,
+                                name            = displayName,
+                                context         = context,
+                                inactiveSinceMs = 0L
+                            )
+                            workStatus      = "inactive"
+                            inactiveSinceMs = capturedSinceMs
+                            reasonText      = ""
+                            statusLoading   = false
+                            showInactiveDialog = false
+                        }
+                    },
+                    enabled = canSend && !statusLoading,
+                    colors = ButtonDefaults.buttonColors(containerColor = Color(0xFFDC2626))
+                ) {
+                    if (statusLoading) CircularProgressIndicator(Modifier.size(16.dp), color = Color.White, strokeWidth = 2.dp)
+                    else Text("Go Inactive", color = Color.White)
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { showInactiveDialog = false; reasonText = "" }) {
+                    Text("Cancel")
+                }
+            }
+        )
+    }
+
+    // ── Go Active Confirm Dialog ────────────────────────────────────
+    if (showActiveConfirm) {
+        AlertDialog(
+            onDismissRequest = { showActiveConfirm = false },
+            title = { Text("Back to work?", fontWeight = FontWeight.Bold) },
+            text  = { Text("Mark yourself as Active?") },
+            confirmButton = {
+                Button(
+                    onClick = {
+                        statusLoading = true
+                        scope.launch {
+                            FirestoreSource.updateWorkStatus(
+                                status          = "active",
+                                reason          = "",
+                                name            = displayName,
+                                context         = context,
+                                inactiveSinceMs = inactiveSinceMs
+                            )
+                            workStatus    = "active"
+                            statusLoading = false
+                            showActiveConfirm = false
+                        }
+                    },
+                    enabled = !statusLoading,
+                    colors = ButtonDefaults.buttonColors(containerColor = Color(0xFF16A34A))
+                ) {
+                    if (statusLoading) CircularProgressIndicator(Modifier.size(16.dp), color = Color.White, strokeWidth = 2.dp)
+                    else Text("Go Active", color = Color.White)
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { showActiveConfirm = false }) { Text("Cancel") }
+            }
+        )
     }
 
     // Expected Sales & Admin Target (observed from ViewModel)
@@ -223,17 +352,89 @@ fun DashboardScreen(
 
     // Scroll state
     val scrollState = rememberScrollState()
-    val bgGradientColors = listOf(
-        Color(0xFFDCE4EC),
-        Color(0xFFE8EEF5),
-        Color(0xFFF4F7FA)
-    )
+    val bgSecondaryColor = Color(0xFFF2F2F7) // matched Flutter's background color exactly
+
+    // ── Inactive elapsed time ticker ─────────────────────────────────
+    var inactiveElapsedMins by remember { mutableStateOf(0) }
+    LaunchedEffect(workStatus, inactiveSinceMs) {
+        while (workStatus == "inactive" && inactiveSinceMs > 0L) {
+            inactiveElapsedMins = ((System.currentTimeMillis() - inactiveSinceMs) / 60_000).toInt()
+            delay(30_000)
+        }
+    }
 
     Box(
         modifier = Modifier
             .fillMaxSize()
-            .background(Brush.verticalGradient(bgGradientColors))
+            .background(bgSecondaryColor)
     ) {
+        // ── INACTIVE LOCK OVERLAY ─────────────────────────────────────────
+        // When employee is inactive, block the entire app with a lock screen.
+        // They cannot navigate, call, or use anything until they go Active.
+        if (workStatus == "inactive") {
+            Box(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .background(Color(0xFFFEF2F2))
+                    .clickable(
+                        indication = null,
+                        interactionSource = remember { MutableInteractionSource() }
+                    ) { /* consume all touches — block interaction */ },
+                contentAlignment = Alignment.Center
+            ) {
+                Column(
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                    verticalArrangement = Arrangement.Center,
+                    modifier = Modifier.padding(32.dp)
+                ) {
+                    // Lock icon pulsing
+                    Text("🔴", fontSize = 56.sp)
+                    Spacer(Modifier.height(16.dp))
+                    Text(
+                        "You are Inactive",
+                        fontSize = 22.sp,
+                        fontWeight = FontWeight.ExtraBold,
+                        color = Color(0xFFB91C1C),
+                        textAlign = TextAlign.Center
+                    )
+                    Spacer(Modifier.height(8.dp))
+                    if (inactiveElapsedMins > 0) {
+                        Text(
+                            "Inactive for ${inactiveElapsedMins}m",
+                            fontSize = 15.sp,
+                            color = Color(0xFFDC2626),
+                            fontWeight = FontWeight.SemiBold
+                        )
+                        Spacer(Modifier.height(8.dp))
+                    }
+                    Text(
+                        "App is locked while you are inactive.\nYou cannot make calls or access leads.",
+                        fontSize = 14.sp,
+                        color = Color(0xFF64748B),
+                        textAlign = TextAlign.Center,
+                        lineHeight = 20.sp
+                    )
+                    Spacer(Modifier.height(32.dp))
+                    Button(
+                        onClick = { showActiveConfirm = true },
+                        enabled = !statusLoading,
+                        colors = ButtonDefaults.buttonColors(containerColor = Color(0xFF16A34A)),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .height(52.dp),
+                        shape = RoundedCornerShape(16.dp)
+                    ) {
+                        if (statusLoading) {
+                            CircularProgressIndicator(Modifier.size(20.dp), color = Color.White, strokeWidth = 2.dp)
+                        } else {
+                            Text("▶  Go Active Now", fontSize = 16.sp, fontWeight = FontWeight.Bold, color = Color.White)
+                        }
+                    }
+                }
+            }
+            return@Box  // Don't render normal dashboard content
+        }
+
         Column(
             modifier = Modifier
                 .fillMaxSize()
@@ -242,7 +443,7 @@ fun DashboardScreen(
 
             // ── HERO HEADER ─────────────────────────────────────────
             Card(
-                shape = RoundedCornerShape(bottomStart = 20.dp, bottomEnd = 20.dp),
+                shape = RoundedCornerShape(bottomStart = 24.dp, bottomEnd = 24.dp), // matched Flutter's 24.dp
                 colors = CardDefaults.cardColors(containerColor = Color.White),
                 border = BorderStroke(1.dp, Color(0xFFE2E8F0)),
                 elevation = CardDefaults.cardElevation(defaultElevation = 2.dp),
@@ -251,81 +452,67 @@ fun DashboardScreen(
                 Column(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .padding(start = 16.dp, top = 16.dp, end = 16.dp, bottom = 18.dp),
+                        .padding(start = 20.dp, top = 20.dp, end = 20.dp, bottom = 24.dp), // matched Flutter padding
                     horizontalAlignment = Alignment.Start
                 ) {
-                    // Top row: Hamburger + Avatar + Bell
+                    // Top row: Hamburger + Greeting + Name on left, Bell on right
                     Row(
                         modifier = Modifier.fillMaxWidth(),
-                        verticalAlignment = Alignment.CenterVertically
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.SpaceBetween
                     ) {
-                        Card(
-                            shape = CircleShape,
-                            colors = CardDefaults.cardColors(containerColor = Color(0xFFF1F5F9)),
-                            elevation = CardDefaults.cardElevation(defaultElevation = 0.dp),
-                            modifier = Modifier.size(42.dp)
-                        ) {
-                            Box(
-                                modifier = Modifier
-                                    .fillMaxSize()
-                                    .clickable {
-                                        (context as? MainActivity)?.findViewById<androidx.drawerlayout.widget.DrawerLayout>(R.id.drawerLayout)
-                                            ?.openDrawer(androidx.core.view.GravityCompat.START)
-                                    },
-                                contentAlignment = Alignment.Center
-                            ) {
-                                Icon(
-                                    imageVector = Icons.Default.Menu,
-                                    contentDescription = "Menu",
-                                    tint = Color(0xFF475569),
-                                    modifier = Modifier.size(20.dp)
-                                )
-                            }
-                        }
-
-                        Spacer(modifier = Modifier.width(12.dp))
-
-                        Box(
+                        IconButton(
+                            onClick = { (context.findActivity() as? MainActivity)?.openDrawer() },
                             modifier = Modifier
-                                .size(42.dp)
-                                .clip(CircleShape)
-                                .border(1.5.dp, Color(0xFFFF6A00).copy(alpha = 0.55f), CircleShape)
-                                .background(
-                                    Brush.verticalGradient(
-                                        colors = listOf(Color(0xFFFF6A00), Color(0xFFFF8C00))
-                                    )
-                                )
-                                .clickable {
-                                    (context as? MainActivity)?.loadFragment(ProfileFragment(), "Profile")
-                                },
-                            contentAlignment = Alignment.Center
+                                .padding(end = 12.dp)
+                                .size(40.dp)
+                                .background(Color(0xFFF1F5F9), CircleShape)
                         ) {
-                            Text(
-                                text = initials,
-                                color = Color.White,
-                                fontSize = 16.sp,
-                                fontFamily = PoppinsFamily,
-                                fontWeight = FontWeight.Bold
+                            Icon(
+                                imageVector = Icons.Default.Menu,
+                                contentDescription = "Open Drawer",
+                                tint = Color(0xFF475569),
+                                modifier = Modifier.size(20.dp)
                             )
                         }
 
-                        Spacer(modifier = Modifier.weight(1f))
+                        Column(modifier = Modifier.weight(1f)) {
+                            // Greeting
+                            Text(
+                                text = greeting,
+                                color = Color(0xFFFF6A00),
+                                fontSize = 13.sp,
+                                fontFamily = PoppinsFamily,
+                                fontWeight = FontWeight.SemiBold,
+                                letterSpacing = 0.2.sp
+                            )
+                            Spacer(modifier = Modifier.height(2.dp))
+                            // Name
+                            Text(
+                                text = "$displayName 👋",
+                                color = Color(0xFF0F172A),
+                                fontSize = 26.sp,
+                                fontFamily = PoppinsFamily,
+                                fontWeight = FontWeight.ExtraBold,
+                                letterSpacing = (-0.5).sp
+                            )
+                        }
 
-                        Card(
-                            shape = CircleShape,
-                            colors = CardDefaults.cardColors(containerColor = Color(0xFFF1F5F9)),
-                            elevation = CardDefaults.cardElevation(defaultElevation = 0.dp),
-                            modifier = Modifier.size(42.dp)
+                        // Notification + Profile row
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)
                         ) {
+                            // Bell icon
                             Box(
                                 modifier = Modifier
-                                    .fillMaxSize()
-                                    .clickable {
-                                        showAnnouncementsDialog = true
-                                    },
+                                    .size(42.dp)
+                                    .clip(CircleShape)
+                                    .background(Color(0xFFF1F5F9))
+                                    .clickable { showAnnouncementsDialog = true },
                                 contentAlignment = Alignment.Center
                             ) {
-                                Icon(
+                                androidx.compose.material3.Icon(
                                     imageVector = Icons.Default.Notifications,
                                     contentDescription = "Notifications",
                                     tint = Color(0xFF475569),
@@ -342,34 +529,72 @@ fun DashboardScreen(
                                     )
                                 }
                             }
+
+                            // Profile icon
+                            Box(
+                                modifier = Modifier
+                                    .size(42.dp)
+                                    .clip(CircleShape)
+                                    .background(Color(0xFFF1F5F9))
+                                    .clickable {
+                                        (context.findActivity() as? MainActivity)?.loadFragmentPublic(ProfileFragment(), "Profile")
+                                    },
+                                contentAlignment = Alignment.Center
+                            ) {
+                                androidx.compose.material3.Icon(
+                                    painter = androidx.compose.ui.res.painterResource(id = R.drawable.ic_user),
+                                    contentDescription = "Profile",
+                                    tint = Color(0xFF475569),
+                                    modifier = Modifier.size(20.dp)
+                                )
+                            }
                         }
                     }
 
-                    Spacer(modifier = Modifier.height(10.dp))
+                    Spacer(modifier = Modifier.height(16.dp))
 
-                    // Greeting
-                    Text(
-                        text = greeting,
-                        color = Color(0xFFFF7A00),
-                        fontSize = 13.sp,
-                        fontFamily = PoppinsFamily,
-                        fontWeight = FontWeight.SemiBold,
-                        letterSpacing = 0.2.sp
-                    )
+                    // ── Status Toggle Pill ─────────────────────────
+                    val isActive = workStatus == "active"
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clip(RoundedCornerShape(50))
+                            .background(
+                                if (isActive) Color(0xFFDCFCE7) else Color(0xFFFFE4E6)
+                            )
+                            .clickable {
+                                if (isActive) showInactiveDialog = true
+                                else showActiveConfirm = true
+                            }
+                            .padding(horizontal = 16.dp, vertical = 10.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.SpaceBetween
+                    ) {
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            Box(
+                                modifier = Modifier
+                                    .size(10.dp)
+                                    .clip(CircleShape)
+                                    .background(if (isActive) Color(0xFF16A34A) else Color(0xFFDC2626))
+                            )
+                            Spacer(Modifier.width(8.dp))
+                            Text(
+                                text = if (isActive) "Active" else "Inactive",
+                                fontWeight = FontWeight.SemiBold,
+                                fontSize = 14.sp,
+                                color = if (isActive) Color(0xFF15803D) else Color(0xFFB91C1C),
+                                fontFamily = PoppinsFamily
+                            )
+                        }
+                        Text(
+                            text = if (isActive) "Tap to go inactive" else "Tap to go active",
+                            fontSize = 11.sp,
+                            color = Color(0xFF94A3B8),
+                            fontFamily = PoppinsFamily
+                        )
+                    }
 
-                    Spacer(modifier = Modifier.height(2.dp))
-
-                    // Name
-                    Text(
-                        text = "$displayName 👋",
-                        color = Color.Black,
-                        fontSize = 24.sp,
-                        fontFamily = PoppinsFamily,
-                        fontWeight = FontWeight.ExtraBold,
-                        letterSpacing = (-0.5).sp
-                    )
-
-                    Spacer(modifier = Modifier.height(10.dp))
+                    Spacer(modifier = Modifier.height(16.dp))
 
                     // 4 mini stats row
                     Row(
@@ -383,37 +608,37 @@ fun DashboardScreen(
                     }
 
                     Spacer(modifier = Modifier.height(16.dp))
-
-                    // Top Row, Greeting, Mini stats etc are closed above this
                 }
             }
 
-            // ── STANDALONE BLACK BANNER ──
-            Spacer(modifier = Modifier.height(12.dp))
+            // ── STANDALONE WHITE BANNER ──
+            Spacer(modifier = Modifier.height(16.dp)) // matched Flutter height spacer
             Box(
                 modifier = Modifier
                     .fillMaxWidth()
                     .padding(horizontal = 16.dp)
-                    .height(80.dp)
-                    .clip(RoundedCornerShape(16.dp))
-                    .background(Color.Black),
+                    .height(120.dp) // matched Flutter height 120
+                    .clip(RoundedCornerShape(20.dp)) // matched Flutter rounded corner 20
+                    .background(Color.White)
+                    .border(BorderStroke(1.dp, Color(0xFFE2E8F0)), RoundedCornerShape(20.dp)),
                 contentAlignment = Alignment.Center
             ) {
                 Text(
-                    text = "INDIA'S LARGEST STUDENT COMMUNITY",
+                    text = "INDIA'S LARGEST\nSTUDENT COMMUNITY", // matched Flutter two lines format
                     textAlign = TextAlign.Center,
                     style = androidx.compose.ui.text.TextStyle(
-                        color = Color.White,
-                        fontSize = 15.sp,
+                        color = Color(0xFF0F172A),
+                        fontSize = 22.sp, // matched Flutter size 22
                         fontWeight = FontWeight.Black,
                         fontFamily = PoppinsFamily,
-                        letterSpacing = 0.5.sp
+                        letterSpacing = 1.2.sp, // matched Flutter letterSpacing 1.2
+                        lineHeight = 28.sp
                     )
                 )
             }
 
             // ── TODAY'S TARGETS ──
-            Spacer(modifier = Modifier.height(14.dp))
+            Spacer(modifier = Modifier.height(20.dp))
             Box(
                 modifier = Modifier
                     .fillMaxWidth()
@@ -433,10 +658,10 @@ fun DashboardScreen(
                         Box(
                             modifier = Modifier
                                 .weight(1f)
-                                .clip(RoundedCornerShape(12.dp))
-                                .background(Color.White)
-                                .border(1.dp, Color(0xFF10B981).copy(alpha = 0.2f), RoundedCornerShape(12.dp))
-                                .padding(10.dp)
+                                .clip(RoundedCornerShape(14.dp)) // matched Flutter corner radius 14
+                                .background(Color(0xFFECFDF5)) // matched Flutter background green
+                                .border(1.dp, Color(0xFFD1FAE5), RoundedCornerShape(14.dp)) // matched Flutter border green
+                                .padding(12.dp)
                         ) {
                             Column {
                                 Text(
@@ -446,12 +671,12 @@ fun DashboardScreen(
                                     fontFamily = PoppinsFamily,
                                     fontWeight = FontWeight.Bold
                                 )
-                                Spacer(modifier = Modifier.height(2.dp))
+                                Spacer(modifier = Modifier.height(4.dp))
                                 Row(verticalAlignment = Alignment.CenterVertically) {
                                     Text(
                                         text = expectedSales.toString(),
                                         color = Color(0xFF065F46),
-                                        fontSize = 18.sp,
+                                        fontSize = 20.sp, // matched Flutter size 20
                                         fontFamily = PoppinsFamily,
                                         fontWeight = FontWeight.Bold,
                                         modifier = Modifier.weight(1f)
@@ -459,7 +684,7 @@ fun DashboardScreen(
                                     Box(
                                         modifier = Modifier
                                             .size(22.dp)
-                                            .clip(RoundedCornerShape(6.dp))
+                                            .clip(RoundedCornerShape(8.dp))
                                             .background(Color(0xFFA7F3D0))
                                             .clickable {
                                                 showEditExpectedSalesDialog = true
@@ -470,7 +695,7 @@ fun DashboardScreen(
                                             imageVector = Icons.Default.Edit,
                                             contentDescription = "Edit",
                                             tint = Color(0xFF065F46),
-                                            modifier = Modifier.size(10.dp)
+                                            modifier = Modifier.size(12.dp)
                                         )
                                     }
                                 }
@@ -481,10 +706,10 @@ fun DashboardScreen(
                         Box(
                             modifier = Modifier
                                 .weight(1f)
-                                .clip(RoundedCornerShape(12.dp))
-                                .background(Color.White)
-                                .border(1.dp, Color(0xFF3B82F6).copy(alpha = 0.2f), RoundedCornerShape(12.dp))
-                                .padding(10.dp)
+                                .clip(RoundedCornerShape(14.dp))
+                                .background(Color(0xFFEFF6FF)) // matched Flutter background blue
+                                .border(1.dp, Color(0xFFDBEAFE), RoundedCornerShape(14.dp)) // matched Flutter border blue
+                                .padding(12.dp)
                         ) {
                             Column {
                                 Text(
@@ -494,11 +719,11 @@ fun DashboardScreen(
                                     fontFamily = PoppinsFamily,
                                     fontWeight = FontWeight.Bold
                                 )
-                                Spacer(modifier = Modifier.height(2.dp))
+                                Spacer(modifier = Modifier.height(4.dp))
                                 Text(
                                     text = adminTarget,
                                     color = Color(0xFF1E40AF),
-                                    fontSize = 18.sp,
+                                    fontSize = 20.sp, // matched Flutter size 20
                                     fontFamily = PoppinsFamily,
                                     fontWeight = FontWeight.Bold
                                 )
@@ -565,12 +790,20 @@ fun DashboardScreen(
                     .padding(start = 20.dp, end = 20.dp, top = 20.dp, bottom = 12.dp),
                 verticalAlignment = Alignment.CenterVertically
             ) {
+                Box(
+                    modifier = Modifier
+                        .width(4.dp)
+                        .height(18.dp)
+                        .clip(RoundedCornerShape(2.dp))
+                        .background(Color(0xFFFF5100)) // matched Flutter vertical orange indicator
+                )
+                Spacer(modifier = Modifier.width(8.dp))
                 Text(
                     text = "Overview",
                     color = Color(0xFF0F172A),
                     fontSize = 18.sp,
                     fontFamily = PoppinsFamily,
-                    fontWeight = FontWeight.Bold,
+                    fontWeight = FontWeight.ExtraBold,
                     modifier = Modifier.weight(1f)
                 )
                 Box(
@@ -914,14 +1147,14 @@ fun OverviewCard(
     Box(
         modifier = modifier
             .cleanCardEffect(isClickable = true, onClick = onClick)
-            .height(108.dp)
-            .padding(horizontal = 12.dp, vertical = 8.dp)
+            .height(128.dp)
+            .padding(horizontal = 14.dp, vertical = 12.dp)
     ) {
         Column(modifier = Modifier.fillMaxWidth()) {
             Box(
                 modifier = Modifier
-                    .size(36.dp)
-                    .clip(RoundedCornerShape(10.dp))
+                    .size(44.dp)
+                    .clip(RoundedCornerShape(12.dp))
                     .background(color.copy(alpha = 0.1f)),
                 contentAlignment = Alignment.Center
             ) {
@@ -930,10 +1163,10 @@ fun OverviewCard(
                         painter = painterResource(id = iconRes),
                         contentDescription = title,
                         tint = color,
-                        modifier = Modifier.size(18.dp)
+                        modifier = Modifier.size(22.dp)
                     )
                 } else if (emoji != null) {
-                    Text(text = emoji, fontSize = 18.sp)
+                    Text(text = emoji, fontSize = 22.sp)
                 }
             }
 
@@ -942,15 +1175,16 @@ fun OverviewCard(
             AnimatedCounter(
                 targetValue = value,
                 color = Color(0xFF0F172A),
-                fontSize = 22.sp
+                fontSize = 28.sp
             )
-            Spacer(modifier = Modifier.height(1.dp))
+            Spacer(modifier = Modifier.height(2.dp))
             Text(
                 text = title,
                 color = Color(0xFF64748B),
-                fontSize = 11.sp,
+                fontSize = 12.sp,
                 fontFamily = PoppinsFamily,
-                fontWeight = FontWeight.SemiBold
+                fontWeight = FontWeight.SemiBold,
+                letterSpacing = 0.1.sp
             )
         }
     }
@@ -1066,20 +1300,20 @@ private fun Modifier.cleanCardEffect(
         )
     )
     val elevation by animateDpAsState(
-        targetValue = if (isPressed) 1.dp else 2.dp,
+        targetValue = if (isPressed) 1.dp else 4.dp,
         animationSpec = tween(150)
     )
     this
         .graphicsLayer { scaleX = scale; scaleY = scale }
         .shadow(
             elevation = elevation,
-            shape = RoundedCornerShape(18.dp),
-            ambientColor = Color(0x0A000000),
-            spotColor = Color(0x0A000000)
+            shape = RoundedCornerShape(20.dp),
+            ambientColor = Color.Black.copy(alpha = 0.03f),
+            spotColor = Color.Black.copy(alpha = 0.03f)
         )
-        .clip(RoundedCornerShape(18.dp))
+        .clip(RoundedCornerShape(20.dp))
         .background(Color.White)
-        .border(1.dp, Color(0xFFE2E8F0), RoundedCornerShape(18.dp))
+        .border(1.dp, Color.Black.copy(alpha = 0.06f), RoundedCornerShape(20.dp))
         .then(
             if (isClickable && onClick != null) {
                 Modifier.clickable(

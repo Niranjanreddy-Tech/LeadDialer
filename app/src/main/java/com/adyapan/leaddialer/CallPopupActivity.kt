@@ -19,6 +19,7 @@ import com.google.android.material.bottomsheet.BottomSheetDialog
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import android.util.Log
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
@@ -28,6 +29,10 @@ class CallPopupActivity : AppCompatActivity() {
     private lateinit var leadViewModel: LeadViewModel
     private lateinit var callViewModel: CallViewModel
     private lateinit var attendanceViewModel: AttendanceViewModel
+
+    // True while the main call-status bottom-sheet is visible.
+    // Used to block back-press so employee MUST give an answer.
+    private var isSummarizing = false
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -47,16 +52,28 @@ class CallPopupActivity : AppCompatActivity() {
         callViewModel = ViewModelProvider(this, CallViewModelFactory(application))[CallViewModel::class.java]
         attendanceViewModel = ViewModelProvider(this, AttendanceViewModelFactory(application))[AttendanceViewModel::class.java]
 
-        val record = if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.TIRAMISU) {
+        // ── Load the call record from the queue ───────────────────────────────
+        // First try the intent (direct call trigger), then fallback to the queue head
+        var record = if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.TIRAMISU) {
             intent.getParcelableExtra("call_record", CallRecord::class.java)
         } else {
             @Suppress("DEPRECATION")
             intent.getParcelableExtra("call_record")
         }
 
-        val calledAtStr = intent.getStringExtra("called_at_str")
-            ?: SimpleDateFormat("hh:mm a", Locale.getDefault()).format(Date(record?.calledAt ?: System.currentTimeMillis()))
+        var calledAtStr = intent.getStringExtra("called_at_str")
 
+        if (record == null) {
+            val queued = CallPopupNotifier.getNextPending(this)
+            if (queued != null) {
+                record = queued.first
+                calledAtStr = queued.second
+            }
+        }
+
+        if (calledAtStr.isNullOrBlank() && record != null) {
+            calledAtStr = SimpleDateFormat("hh:mm a", Locale.getDefault()).format(Date(record.calledAt))
+        }
 
         getSharedPreferences(CallManager.PREF_NAME, Context.MODE_PRIVATE)
             .edit()
@@ -65,18 +82,56 @@ class CallPopupActivity : AppCompatActivity() {
             .putLong(CallManager.KEY_OFFHOOK_TIME, 0L)
             .apply()
         CallManager.callActive = false
+        // Note: we do NOT cancel the notification here.
+        // It stays until the employee actually selects a status (clearPending is called in saveStatus).
 
         if (record != null) {
-            showCallStatusDialog(record, calledAtStr)
+            lifecycleScope.launch(Dispatchers.IO) {
+                if (CallManager.currentLead == null) {
+                    val cleanPhone = record.phone.filter { it.isDigit() }
+                    if (cleanPhone.length >= 10) {
+                        val db = AppDatabase.getInstance(this@CallPopupActivity)
+                        val foundLead = db.leadDao().getAllOnce().firstOrNull { l ->
+                            val stored = l.phone.filter { it.isDigit() }
+                            stored.takeLast(10) == cleanPhone.takeLast(10)
+                        }
+                        if (foundLead != null) {
+                            CallManager.currentLead = foundLead
+                            Log.d("CallPopupActivity", "Associated incoming call with saved lead: ${foundLead.name}")
+                        }
+                    }
+                }
+                withContext(Dispatchers.Main) {
+                    showCallStatusDialog(record, calledAtStr!!)
+                }
+            }
         } else {
-            finish()
+            super.finish()
         }
+
+    }
+
+    // Block back-press while the call-status summary sheet is open.
+    // Employee MUST pick a status or press Skip.
+    @Suppress("OVERRIDE_DEPRECATION")
+    override fun onBackPressed() {
+        if (isSummarizing) {
+            // Do nothing — force employee to answer
+            return
+        }
+        super.onBackPressed()
     }
 
     private fun showCallStatusDialog(record: CallRecord, calledAtStr: String) {
         val dialog = BottomSheetDialog(this)
         val view = layoutInflater.inflate(R.layout.bottom_sheet_call_status, null)
         dialog.setContentView(view)
+
+        // ── Block dismiss until employee chooses a status ──────────────────
+        dialog.setCancelable(false)          // back press won't close sheet
+        dialog.behavior.isHideable = false   // swipe-down won't close sheet
+        isSummarizing = true
+        // ──────────────────────────────────────────────────────────────────
 
         var isNavigatingToNextDialog = false
 
@@ -139,22 +194,18 @@ class CallPopupActivity : AppCompatActivity() {
 
         view.findViewById<Button>(R.id.btnConnected).setOnClickListener    { saveStatus("Wrong Number") }
         view.findViewById<Button>(R.id.btnNotConnected).setOnClickListener {
-            // Show WhatsApp dialog AFTER saving
             saveStatus("Not Connected")
         }
         view.findViewById<Button>(R.id.btnBusy).setOnClickListener {
-            // Show WhatsApp dialog AFTER saving
             saveStatus("Busy")
         }
         view.findViewById<Button>(R.id.btnInterested).setOnClickListener   { saveStatus("Interested")   }
         view.findViewById<Button>(R.id.btnNotInterested).setOnClickListener {
-            // Show reason dialog first, then save
             isNavigatingToNextDialog = true
             dialog.dismiss()
             showNotInterestedReasonDialog(record)
         }
         view.findViewById<Button>(R.id.btnCustom).setOnClickListener {
-            // Show custom note dialog
             isNavigatingToNextDialog = true
             dialog.dismiss()
             showCustomStatusDialog(record)
@@ -164,6 +215,7 @@ class CallPopupActivity : AppCompatActivity() {
         }
 
         dialog.setOnDismissListener {
+            isSummarizing = false
             if (!isNavigatingToNextDialog) {
                 finish()
             }
@@ -568,9 +620,36 @@ class CallPopupActivity : AppCompatActivity() {
         if (lead != null && lead.name == "Manual Dial" && !isFinishing) {
             showSaveLeadEndDialog(lead)
         } else {
-            super.finish()
+            // Pop the current call (the one that was just completed/marked/skipped)
+            CallPopupNotifier.popPending(this)
+
+            if (CallPopupNotifier.hasPending(this)) {
+                // There are still more calls in the queue — show next popup
+                Log.d("CallPopupActivity", "Remaining calls in queue — reloading popup")
+                val intent = Intent(this, CallPopupActivity::class.java).apply {
+                    flags = Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP
+                }
+                startActivity(intent)
+                super.finish()
+            } else {
+                // Queue is empty — bring main app to foreground
+                Log.d("CallPopupActivity", "Queue empty — opening app after popup close")
+                try {
+                    val mainIntent = Intent(this, MainActivity::class.java).apply {
+                        flags = Intent.FLAG_ACTIVITY_NEW_TASK or
+                                Intent.FLAG_ACTIVITY_SINGLE_TOP or
+                                Intent.FLAG_ACTIVITY_REORDER_TO_FRONT
+                    }
+                    startActivity(mainIntent)
+                } catch (e: Exception) {
+                    Log.w("CallPopupActivity", "Could not open MainActivity: ${e.message}")
+                }
+                super.finish()
+            }
         }
     }
+
+
 
     private fun showSaveLeadEndDialog(lead: Lead) {
         val dialogView = LayoutInflater.from(this).inflate(R.layout.dialog_save_lead, null)
@@ -632,7 +711,7 @@ class CallPopupActivity : AppCompatActivity() {
                     saveDialog.dismiss()
                     Toast.makeText(this@CallPopupActivity, "Lead saved: $name", Toast.LENGTH_SHORT).show()
                     CallManager.currentLead = null
-                    super@CallPopupActivity.finish()
+                    finish()
                 }
             }
         }
@@ -640,9 +719,9 @@ class CallPopupActivity : AppCompatActivity() {
         dialogView.findViewById<Button>(R.id.btnCancelSaveLead).setOnClickListener {
             saveDialog.dismiss()
             CallManager.currentLead = null
-            super@CallPopupActivity.finish()
+            finish()
         }
 
         saveDialog.show()
     }
-}
+}

@@ -207,8 +207,7 @@ class ProfileFragment : Fragment() {
     }
     
     private fun updateCasualLeaves() {
-        val dojString = currentProfile?.dateOfJoining
-        if (dojString.isNullOrBlank()) {
+        if (currentProfile == null) {
             tvCasualLeaves.text = "0"
             tvLeavesEarned.text = "0"
             tvLeavesTaken.text = "0"
@@ -217,24 +216,41 @@ class ProfileFragment : Fragment() {
         
         try {
             val sdf = SimpleDateFormat("dd/MM/yyyy", Locale.getDefault())
-            val dojDate = sdf.parse(dojString) ?: return
             
-            val calDoj = Calendar.getInstance().apply { time = dojDate }
+            val refStartCal = Calendar.getInstance().apply {
+                set(Calendar.YEAR, 2026)
+                set(Calendar.MONTH, Calendar.JULY) // July is 6 (0-indexed)
+                set(Calendar.DAY_OF_MONTH, 1)
+                set(Calendar.HOUR_OF_DAY, 0); set(Calendar.MINUTE, 0)
+                set(Calendar.SECOND, 0); set(Calendar.MILLISECOND, 0)
+            }
+            
             val calNow = Calendar.getInstance()
-            
             var monthsPassed = 0
-            if (calNow.after(calDoj)) {
-                val yearDiff = calNow.get(Calendar.YEAR) - calDoj.get(Calendar.YEAR)
-                val monthDiff = calNow.get(Calendar.MONTH) - calDoj.get(Calendar.MONTH)
+            if (calNow.after(refStartCal)) {
+                val yearDiff = calNow.get(Calendar.YEAR) - refStartCal.get(Calendar.YEAR)
+                val monthDiff = calNow.get(Calendar.MONTH) - refStartCal.get(Calendar.MONTH)
                 monthsPassed = yearDiff * 12 + monthDiff
             }
             
-            // 1 leave credit per month starting from joining month
+            // 1 leave credit per month starting from July 2026 for everyone
             val totalEarned = (monthsPassed + 1).toDouble().coerceAtLeast(0.0)
             
-            // Count all non-rejected, non-LOP leaves. Half Day = 0.5, others = 1.0
+            // Count all non-rejected, non-LOP leaves taken on or after July 1, 2026. Half Day = 0.5, others = 1.0
             val taken = allLeaves.sumOf { req ->
-                if (req.status == "Rejected" || req.leaveType.contains("LOP", ignoreCase = true)) {
+                var isAfterJuly2026 = false
+                try {
+                    val reqDate = sdf.parse(req.fromDate)
+                    if (reqDate != null) {
+                        isAfterJuly2026 = !reqDate.before(refStartCal.time)
+                    }
+                } catch (e: Exception) {
+                    e.printStackTrace()
+                }
+
+                if (!isAfterJuly2026) {
+                    0.0
+                } else if (req.status == "Rejected" || req.leaveType.contains("LOP", ignoreCase = true)) {
                     0.0
                 } else if (req.leaveType.equals("Half Day", ignoreCase = true)) {
                     0.5
@@ -341,6 +357,32 @@ class ProfileFragment : Fragment() {
         val leaveTypes   = arrayOf("Sick Leave", "Casual Leave", "Half Day", "Emergency Leave", "Maternity Leave")
         spinnerLeave.adapter = ArrayAdapter(requireContext(), android.R.layout.simple_spinner_dropdown_item, leaveTypes)
 
+        // ── Team Leader spinner — pre-defined verified list ──────────
+        val spinnerTl = view.findViewById<Spinner>(R.id.spinnerTeamLeader)
+        val tlEmails = arrayOf(
+            "",
+            "pranathi@adyapan.com",
+            "renuka@adyapan.com",
+            "prabhjot@adyapan.com",
+            "harry@adyapan.com",
+            "sakshimor@adyapan.com",
+            "francisemmanuel@adyapan.com",
+            "manpreet@adyapan.com",
+            "rupeshrupak@adyapan.com"
+        )
+        val tlNames = arrayOf(
+            "-- No Team Leader --",
+            "Pranathi (pranathi@adyapan.com)",
+            "Renuka (renuka@adyapan.com)",
+            "Prabhjot (prabhjot@adyapan.com)",
+            "Harry (harry@adyapan.com)",
+            "Sakshi Mor (sakshimor@adyapan.com)",
+            "Francis Emmanuel (francisemmanuel@adyapan.com)",
+            "Manpreet (manpreet@adyapan.com)",
+            "Rupesh Rupak (rupeshrupak@adyapan.com)"
+        )
+        spinnerTl.adapter = ArrayAdapter(requireContext(), android.R.layout.simple_spinner_dropdown_item, tlNames)
+
         // ── Admin email — LOCKED to 2 verified addresses ──────────────
         val spinnerAdmin  = view.findViewById<Spinner>(R.id.spinnerAdminEmail)
         val adminEmails   = arrayOf("info_hr@adyapan.com", "mounika@adyapan.com")
@@ -398,36 +440,49 @@ class ProfileFragment : Fragment() {
             val selectedType = spinnerLeave.selectedItem.toString()
             
             // Dynamic check of available balance
-            val dojString = currentProfile?.dateOfJoining
             var available = 0.0
-            if (!dojString.isNullOrBlank()) {
-                try {
-                    val sdfDoj = SimpleDateFormat("dd/MM/yyyy", Locale.getDefault())
-                    val dojDate = sdfDoj.parse(dojString)
-                    if (dojDate != null) {
-                        val calDoj = Calendar.getInstance().apply { time = dojDate }
-                        val calNow = Calendar.getInstance()
-                        var monthsPassed = 0
-                        if (calNow.after(calDoj)) {
-                            val yearDiff = calNow.get(Calendar.YEAR) - calDoj.get(Calendar.YEAR)
-                            val monthDiff = calNow.get(Calendar.MONTH) - calDoj.get(Calendar.MONTH)
-                            monthsPassed = yearDiff * 12 + monthDiff
-                        }
-                        val totalEarned = (monthsPassed + 1).toDouble().coerceAtLeast(0.0)
-                        val taken = allLeaves.sumOf { req ->
-                            if (req.status == "Rejected" || req.leaveType.contains("LOP", ignoreCase = true)) {
-                                0.0
-                            } else if (req.leaveType.equals("Half Day", ignoreCase = true)) {
-                                0.5
-                            } else {
-                                1.0
-                            }
-                        }
-                        available = (totalEarned - taken).coerceAtLeast(0.0)
-                    }
-                } catch (e: Exception) {
-                    e.printStackTrace()
+            try {
+                val sdfDoj = SimpleDateFormat("dd/MM/yyyy", Locale.getDefault())
+                val refStartCal = Calendar.getInstance().apply {
+                    set(Calendar.YEAR, 2026)
+                    set(Calendar.MONTH, Calendar.JULY) // July is 6 (0-indexed)
+                    set(Calendar.DAY_OF_MONTH, 1)
+                    set(Calendar.HOUR_OF_DAY, 0); set(Calendar.MINUTE, 0)
+                    set(Calendar.SECOND, 0); set(Calendar.MILLISECOND, 0)
                 }
+
+                val calNow = Calendar.getInstance()
+                var monthsPassed = 0
+                if (calNow.after(refStartCal)) {
+                    val yearDiff = calNow.get(Calendar.YEAR) - refStartCal.get(Calendar.YEAR)
+                    val monthDiff = calNow.get(Calendar.MONTH) - refStartCal.get(Calendar.MONTH)
+                    monthsPassed = yearDiff * 12 + monthDiff
+                }
+                val totalEarned = (monthsPassed + 1).toDouble().coerceAtLeast(0.0)
+                val taken = allLeaves.sumOf { req ->
+                    var isAfterJuly2026 = false
+                    try {
+                        val reqDate = sdfDoj.parse(req.fromDate)
+                        if (reqDate != null) {
+                            isAfterJuly2026 = !reqDate.before(refStartCal.time)
+                        }
+                    } catch (e: Exception) {
+                        e.printStackTrace()
+                    }
+
+                    if (!isAfterJuly2026) {
+                        0.0
+                    } else if (req.status == "Rejected" || req.leaveType.contains("LOP", ignoreCase = true)) {
+                        0.0
+                    } else if (req.leaveType.equals("Half Day", ignoreCase = true)) {
+                        0.5
+                    } else {
+                        1.0
+                    }
+                }
+                available = (totalEarned - taken).coerceAtLeast(0.0)
+            } catch (e: Exception) {
+                e.printStackTrace()
             }
 
             val required = if (selectedType.equals("Half Day", ignoreCase = true)) 0.5 else 1.0
@@ -447,7 +502,18 @@ class ProfileFragment : Fragment() {
             val fromDate   = tvFrom.text.toString()
             val toDate     = tvTo.text.toString()
             val reason     = etReason.text.toString().trim()
-            val adminEmail = adminEmails.joinToString(",")
+
+            // Get selected Team Leader email if any
+            val selectedTlEmail = if (spinnerTl.adapter != null && spinnerTl.selectedItemPosition > 0) {
+                tlEmails.getOrNull(spinnerTl.selectedItemPosition) ?: ""
+            } else ""
+
+            val baseAdminEmail = adminEmails.joinToString(",")
+            val adminEmail = if (selectedTlEmail.isNotBlank()) {
+                "$baseAdminEmail,$selectedTlEmail"
+            } else {
+                baseAdminEmail
+            }
 
             if (!fromSelected) {
                 Toast.makeText(requireContext(), "Please select From date", Toast.LENGTH_SHORT).show()
@@ -543,27 +609,33 @@ class ProfileFragment : Fragment() {
                         //  Email sent automatically via GAS — no user action needed
                         Toast.makeText(
                             requireContext(),
-                            "Leave submitted! Email sent to admin automatically.",
+                            "Leave submitted! Email sent automatically to admin & TL.",
                             Toast.LENGTH_LONG
                         ).show()
                     } else {
-                        //  GAS failed (offline / error) — open email app as fallback
-                        openLeaveEmailApp(
-                            adminEmail = adminEmail,
-                            empName    = empName,
-                            empId      = empId,
-                            empEmail   = empEmail,
-                            leaveType  = leaveType,
-                            fromDate   = fromDate,
-                            toDate     = toDate,
-                            reason     = reason,
-                            documentUrl = documentUrl
-                        )
-                        Toast.makeText(
-                            requireContext(),
-                            "Leave submitted! Please press Send in the email app to notify admin.",
-                            Toast.LENGTH_LONG
-                        ).show()
+                        //  GAS failed — offer employee to send manually via Gmail
+                        progressDialog.dismiss()
+                        dialog.dismiss()
+                        androidx.appcompat.app.AlertDialog.Builder(requireContext())
+                            .setTitle("Email Send Failed")
+                            .setMessage("Leave request saved ✅ but automatic email failed.\n\nDo you want to send it manually via Gmail?")
+                            .setPositiveButton("Send via Gmail") { _, _ ->
+                                openLeaveEmailApp(
+                                    adminEmail  = adminEmail,
+                                    empName     = empName,
+                                    empId       = empId,
+                                    empEmail    = empEmail,
+                                    leaveType   = leaveType,
+                                    fromDate    = fromDate,
+                                    toDate      = toDate,
+                                    reason      = reason,
+                                    documentUrl = documentUrl
+                                )
+                            }
+                            .setNegativeButton("Skip") { d, _ -> d.dismiss() }
+                            .setCancelable(false)
+                            .show()
+                        return@launch
                     }
 
                     progressDialog.dismiss()
@@ -620,7 +692,8 @@ Thank you,
 $empName
         """.trimIndent()
 
-        //  Correct mailto URI construction — Uri.encode each part separately
+        // ACTION_SENDTO + mailto: strictly shows ONLY email apps (Gmail, Outlook, etc.)
+        // Never shows WhatsApp, Drive, or other non-email apps.
         val mailto = "mailto:${android.net.Uri.encode(adminEmail)}" +
             "?subject=${android.net.Uri.encode(subject)}" +
             "&body=${android.net.Uri.encode(body)}"
@@ -628,20 +701,15 @@ $empName
         val intent = Intent(Intent.ACTION_SENDTO, android.net.Uri.parse(mailto))
 
         try {
-            if (intent.resolveActivity(requireContext().packageManager) != null) {
-                startActivity(intent)
-            } else {
-                // Fallback: ACTION_SEND with rfc822 chooser
-                val fallback = Intent(Intent.ACTION_SEND).apply {
-                    type = "message/rfc822"
-                    putExtra(Intent.EXTRA_EMAIL,   adminEmail.split(",").toTypedArray())
-                    putExtra(Intent.EXTRA_SUBJECT, subject)
-                    putExtra(Intent.EXTRA_TEXT,    body)
-                }
-                startActivity(Intent.createChooser(fallback, "Send via Email"))
-            }
+            // createChooser lets user pick from multiple email apps if installed
+            startActivity(Intent.createChooser(intent, "Send Leave Email via"))
         } catch (e: Exception) {
-            Toast.makeText(requireContext(), "No email app found. Please email $adminEmail manually.", Toast.LENGTH_LONG).show()
+            // No email app installed at all
+            Toast.makeText(
+                requireContext(),
+                "No email app found. Please email $adminEmail manually.",
+                Toast.LENGTH_LONG
+            ).show()
         }
     }
 }

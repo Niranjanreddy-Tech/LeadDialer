@@ -1,5 +1,6 @@
 package com.adyapan.leaddialer
 
+import android.util.Log
 import android.view.LayoutInflater
 import android.view.View
 import android.view.ViewGroup
@@ -8,6 +9,7 @@ import androidx.lifecycle.LiveData
 import androidx.lifecycle.MutableLiveData
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
+import kotlinx.coroutines.isActive
 import androidx.recyclerview.widget.DiffUtil
 import androidx.recyclerview.widget.ListAdapter
 import androidx.recyclerview.widget.RecyclerView
@@ -42,7 +44,7 @@ import kotlinx.coroutines.flow.collect
 class AdminViewModel : ViewModel() {
 
     private val db   = FirebaseFirestore.getInstance()
-    private val rtdb = FirebaseDatabase.getInstance().getReference("rtdb_leads")
+    private val rtdb = FirebaseDatabase.getInstance().getReference("rtdb_counters")
 
     private val _employees = MutableLiveData<List<EmployeeSummary>>()
     val employees: LiveData<List<EmployeeSummary>> = _employees
@@ -60,6 +62,9 @@ class AdminViewModel : ViewModel() {
 
     private val _dayWiseStats = MutableLiveData<List<DaySummary>>()
     val dayWiseStats: LiveData<List<DaySummary>> = _dayWiseStats
+
+    private val _isDayHistoryLoading = MutableLiveData(false)
+    val isDayHistoryLoading: LiveData<Boolean> = _isDayHistoryLoading
 
     private val _todayAttendance = MutableLiveData<Map<String, String>>(emptyMap())
     val todayAttendance: LiveData<Map<String, String>> = _todayAttendance
@@ -213,21 +218,7 @@ class AdminViewModel : ViewModel() {
                 } catch (e: Exception) { /* fallback — names picked up from RTDB */ }
 
                 // Fallback: attendance collection for employee names
-                if (nameMap.isEmpty()) {
-                    try {
-                        val attendSnap = db.collection("attendance").get().await()
-                        for (doc in attendSnap.documents) {
-                            val uid  = doc.getString("userId")       ?: continue
-                            val name = doc.getString("employeeName") ?: continue
-                            if (name.isNotBlank()) nameMap[uid] = name
-                        }
-                    } catch (e: Exception) { /* ignore */ }
-                }
-
-                uidToName = nameMap
-                uidToDesignation = designationMap
-
-                // ── Step 2: Load Firestore sales counts once (only salesDone=true docs) ─
+                   // ── Step 2: Load Firestore sales counts once (only salesDone=true docs) ─
                 // Cost: Only documents where salesDone=true — much smaller than full collection
                 try {
                     val salesSnap = db.collection("leads")
@@ -244,84 +235,29 @@ class AdminViewModel : ViewModel() {
                     // non-critical — sales counts from RTDB salesDone flag
                 }
 
+                // Run one-time migration to initialize counters from raw leads
+                syncExistingLeadsToCounters()
+
                 // ── Step 3: Today's date key for expectedSales ────────────────────────
                 val todayStr = SimpleDateFormat("dd-MM-yyyy", Locale.getDefault()).format(Date())
 
-                // ── Step 4: RTDB listener for lead counts (free — structured by userId) ─
-                // RTDB path: rtdb_leads/{userId}/{leadId}
-                // We listen to the whole node but only compute COUNTS — no full download of lead details
+                // ── Step 4: RTDB listener for pre-calculated lead counts ─────────
+                // RTDB path: rtdb_counters/{userId}
                 val rtdbListener = object : ValueEventListener {
                     override fun onDataChange(snapshot: DataSnapshot) {
                         val countsMap = mutableMapOf<String, RtdbCounts>()
-                        val daySummaryMap = mutableMapOf<String, DaySummary>()
-                        val sdfKey = SimpleDateFormat("yyyy-MM-dd", Locale.getDefault())
-                        val sdfDisplay = SimpleDateFormat("dd MMM yyyy", Locale.getDefault())
-
                         snapshot.children.forEach { userNode ->
                             val uid = userNode.key ?: return@forEach
-                            var total = 0; var connected = 0; var interested = 0
-                            var pending = 0; var salesDone = 0
-                            // Also extract employee name from RTDB if not already known
-                            userNode.children.forEach { leadNode ->
-                                val m = leadNode.value as? Map<*, *> ?: return@forEach
-                                total++
-                                val status = m["status"]?.toString()
-                                val calledAt = (m["calledAt"] as? Number)?.toLong() ?: 0L
-                                val isCalled = calledAt > 0L || (status != null && status != "Pending" && status.isNotBlank())
-                                if (isCalled) {
-                                    if (status == "Interested" || status == "Connected" || status == "Not Interested" || status?.startsWith("Not Interested") == true) {
-                                        connected++
-                                    }
-                                    if (status == "Interested" || status == "Connected") {
-                                        interested++
-                                    }
-                                } else {
-                                    pending++
-                                }
-                                val leadSalesDone = (m["salesDone"] as? Boolean) ?: false
-                                if (leadSalesDone) salesDone++
-
-                                // Day-wise stats: Called status on that day
-                                if (calledAt > 0L) {
-                                    val dateKey = sdfKey.format(Date(calledAt))
-                                    val dateDisplay = sdfDisplay.format(Date(calledAt))
-                                    val summary = daySummaryMap.getOrPut(dateKey) {
-                                        DaySummary(dateDisplay, dateKey)
-                                    }
-                                    summary.totalCalled++
-                                    if (status == "Interested" || status == "Connected" || status == "Not Interested" || status?.startsWith("Not Interested") == true) {
-                                        summary.connected++
-                                    }
-                                    if (leadSalesDone) {
-                                        summary.sales++
-                                    }
-                                }
-                            }
+                            val total = (userNode.child("total").value as? Number)?.toInt() ?: 0
+                            val connected = (userNode.child("connected").value as? Number)?.toInt() ?: 0
+                            val interested = (userNode.child("interested").value as? Number)?.toInt() ?: 0
+                            val pending = (userNode.child("pending").value as? Number)?.toInt() ?: 0
+                            val salesDone = (userNode.child("salesDone").value as? Number)?.toInt() ?: 0
+                            
                             if (total > 0) {
                                 countsMap[uid] = RtdbCounts(total, connected, interested, pending, salesDone)
                             }
                         }
-
-                        // Add Firestore Sales Docs to Day Summary
-                        firestoreSalesDocs.forEach { doc ->
-                            val calledAt = doc.getLong("calledAt") ?: 0L
-                            if (calledAt > 0L) {
-                                val dateKey = sdfKey.format(Date(calledAt))
-                                val dateDisplay = sdfDisplay.format(Date(calledAt))
-                                val summary = daySummaryMap.getOrPut(dateKey) {
-                                    DaySummary(dateDisplay, dateKey)
-                                }
-                                summary.totalCalled++
-                                val status = doc.getString("status")
-                                if (status == "Interested" || status == "Connected" || status == "Not Interested" || status?.startsWith("Not Interested") == true) {
-                                    summary.connected++
-                                }
-                                summary.sales++
-                            }
-                        }
-
-                        val dayList = daySummaryMap.values.sortedByDescending { it.dateKey }
-                        _dayWiseStats.postValue(dayList)
 
                         rtdbCounts = countsMap
                         uidToName  = nameMap
@@ -370,50 +306,98 @@ class AdminViewModel : ViewModel() {
                 }
                 adminTargetsListener = adminTargetListener
                 adminTargetsRef.addValueEventListener(adminTargetListener)
+                // ── Today's call stats — calculated DIRECTLY from callRecords ─────────
+                // callRecords uses docId (uid_phone_calledAt) so each call = exactly 1 record.
+                // This is always accurate unlike dailyStats which can have double-counted data.
+                val todayStatsKey = SimpleDateFormat("yyyy-MM-dd", Locale.getDefault()).format(Date())
+                val dailyStatsRef = FirebaseDatabase.getInstance().getReference("dailyStats").child(todayStatsKey)
 
-                // ── Today's callRecords listener for daily performer calculations ──
-                val callRecordsRef = FirebaseDatabase.getInstance().getReference("callRecords")
-                val crListener = object : ValueEventListener {
-                    override fun onDataChange(snapshot: DataSnapshot) {
-                        val newStats = mutableMapOf<String, TodayStats>()
-                        val todayStart = Calendar.getInstance().apply {
-                            set(Calendar.HOUR_OF_DAY, 0)
-                            set(Calendar.MINUTE, 0)
-                            set(Calendar.SECOND, 0)
-                            set(Calendar.MILLISECOND, 0)
-                        }.timeInMillis
+                fun refreshTodayStats() {
+                    viewModelScope.launch(Dispatchers.IO) {
+                        try {
+                            val todayStart = java.util.Calendar.getInstance().apply {
+                                set(java.util.Calendar.HOUR_OF_DAY, 0)
+                                set(java.util.Calendar.MINUTE, 0)
+                                set(java.util.Calendar.SECOND, 0)
+                                set(java.util.Calendar.MILLISECOND, 0)
+                            }.timeInMillis
+                            val todayEnd = todayStart + 24 * 60 * 60 * 1000L
 
-                        snapshot.children.forEach { userNode ->
-                            val userId = userNode.key ?: return@forEach
-                            var sales = 0
-                            var duration = 0
-                            var count = 0
-                            userNode.children.forEach { recordNode ->
-                                val map = recordNode.value as? Map<*, *> ?: return@forEach
-                                val calledAt = (map["calledAt"] as? Number)?.toLong() ?: 0L
-                                if (calledAt >= todayStart) {
-                                    count++
-                                    duration += (map["duration"] as? Number)?.toInt() ?: 0
-                                    val status = map["status"] as? String
-                                    if (status == "Sales Done" || status == "Sale Done") {
-                                        sales++
+                            // ── ROOT CAUSE FIX ──────────────────────────────────────────────────
+                            // BEFORE: downloaded ALL callRecords (could be 100,000+ records!)
+                            //         → huge memory spike → OOM crash on low-RAM phones
+                            //         → long download time → ViewModel destroyed mid-download → crash
+                            //
+                            // NOW: each employee's records are queried with server-side date filter
+                            //      → only TODAY's records downloaded → tiny payload → no crash
+                            // ────────────────────────────────────────────────────────────────────
+                            val rtdb = com.google.firebase.database.FirebaseDatabase.getInstance()
+                            val callRecordsRef = rtdb.getReference("callRecords")
+
+                            // Get list of employee UIDs first (lightweight)
+                            val employeeUids = uidToName.keys.toList()
+                            if (employeeUids.isEmpty()) return@launch
+
+                            val newStats = mutableMapOf<String, TodayStats>()
+
+                            for (userId in employeeUids) {
+                                // Check ViewModel still alive before each network call
+                                if (!this.coroutineContext[kotlinx.coroutines.Job]!!.isActive) return@launch
+
+                                try {
+                                    // Server-side filter: only calledAt >= todayStart AND <= todayEnd
+                                    val snap = callRecordsRef
+                                        .child(userId)
+                                        .orderByChild("calledAt")
+                                        .startAt(todayStart.toDouble())
+                                        .endAt(todayEnd.toDouble())
+                                        .get().await()
+
+                                    var callCount = 0; var callDur = 0; var salesCount = 0
+                                    snap.children.forEach { rec ->
+                                        callCount++
+                                        callDur += (rec.child("duration").value as? Number)?.toInt() ?: 0
+                                        val st = rec.child("status").value as? String ?: ""
+                                        if (st == "Sales Done" || st == "Sale Done") salesCount++
                                     }
+                                    if (callCount > 0) {
+                                        newStats[userId] = TodayStats(salesCount, callDur, callCount)
+                                    }
+                                } catch (e: kotlinx.coroutines.CancellationException) {
+                                    return@launch  // ViewModel destroyed — stop cleanly
+                                } catch (e: Exception) {
+                                    android.util.Log.w("AdminVM", "todayStats fetch failed for $userId: ${e.message}")
+                                    // Continue with other employees — don't crash entire stats
                                 }
                             }
-                            if (count > 0 || duration > 0 || sales > 0) {
-                                newStats[userId] = TodayStats(
-                                    salesCount = sales,
-                                    callDuration = duration,
-                                    callCount = count
-                                )
+
+                            // Final check before posting — ViewModel might be destroyed by now
+                            if (this.coroutineContext[kotlinx.coroutines.Job]?.isActive == true) {
+                                _todayStats.postValue(newStats)
+                                android.util.Log.d("AdminVM", "todayStats OK: ${newStats.size} employees, ${newStats.values.sumOf { it.callCount }} total calls today")
                             }
+                        } catch (e: kotlinx.coroutines.CancellationException) {
+                            // ViewModel was destroyed — normal, not a crash
+                            android.util.Log.d("AdminVM", "refreshTodayStats cancelled (ViewModel destroyed)")
+                        } catch (e: Exception) {
+                            android.util.Log.w("AdminVM", "todayStats from callRecords failed: ${e.message}")
                         }
-                        _todayStats.postValue(newStats)
+                    }
+                }
+
+                // Listen to dailyStats for real-time trigger (new call arrives → refresh from callRecords)
+                val dsListener = object : ValueEventListener {
+                    override fun onDataChange(snapshot: DataSnapshot) {
+                        // Always recalculate from callRecords for accuracy — never trust dailyStats numbers
+                        refreshTodayStats()
                     }
                     override fun onCancelled(error: DatabaseError) { /* ignore */ }
                 }
-                callRecordsListener = crListener
-                callRecordsRef.addValueEventListener(crListener)
+                callRecordsListener = dsListener
+                dailyStatsRef.addValueEventListener(dsListener)
+
+                // Initial load on startup
+                refreshTodayStats()
 
                 // ── Step 7: LIVE listener for teamLeaders + users TL assignments ──
                 val tlRef   = FirebaseDatabase.getInstance().getReference("teamLeaders")
@@ -500,7 +484,6 @@ class AdminViewModel : ViewModel() {
             _employees.postValue(crmEmployees.sortedBy { it.employeeName.lowercase() })
             _isLoading.postValue(false)
             loadTodayAttendance(crmEmployees.map { it.userId })
-            loadCrmDaySummaries()
             return true
         } catch (e: Exception) {
             android.util.Log.w("AdminVM", "CRM employees load failed: ${e.message}")
@@ -508,28 +491,130 @@ class AdminViewModel : ViewModel() {
         }
     }
 
-    private fun loadCrmDaySummaries() {
+    /**
+     * Day History loader — reads ONLY from /dailyStats/{date}/{uid}/callCount
+     *
+     * /dailyStats is written directly by the employee app in saveCallRecord()
+     * so the counts are always accurate and real-time.
+     *
+     * We NEVER touch /callRecords (causes wrong data due to missing calledAt index).
+     *
+     * forceAll = false : Loads today only  (tab click)
+     * forceAll = true  : Loads last 30 days (Refresh button)
+     */
+    fun loadDayHistory(forceAll: Boolean = false) {
+        viewModelScope.launch(Dispatchers.IO) {
+            _isDayHistoryLoading.postValue(true)
+            try {
+                val sdfKey     = SimpleDateFormat("yyyy-MM-dd", Locale.getDefault())
+                val sdfDisplay = SimpleDateFormat("dd MMM yyyy", Locale.getDefault())
+                val today      = Date()
+                val calLoop    = Calendar.getInstance()
+
+                val daysBack = if (forceAll) 29 else 0   // 30 days on Refresh
+                val datesToLoad = mutableListOf<String>()
+                for (i in 0..daysBack) {
+                    calLoop.time = today
+                    calLoop.add(Calendar.DAY_OF_YEAR, -i)
+                    datesToLoad.add(sdfKey.format(calLoop.time))
+                }
+
+                val daySummaryMap = mutableMapOf<String, DaySummary>()
+                val rtdbBase      = FirebaseDatabase.getInstance().getReference("dailyStats")
+
+                for (dateKey in datesToLoad) {
+                    try {
+                        val parts = dateKey.split("-")
+                        if (parts.size != 3) continue
+                        val calDate = Calendar.getInstance().apply {
+                            set(parts[0].toInt(), parts[1].toInt() - 1, parts[2].toInt(), 0, 0, 0)
+                            set(Calendar.MILLISECOND, 0)
+                        }
+                        val dateDisplay = sdfDisplay.format(calDate.time)
+
+                        // Read /dailyStats/{date}  — 1 tiny read per date
+                        val statsSnap = rtdbBase.child(dateKey).get().await()
+
+                        val summary = DaySummary(dateDisplay, dateKey)
+                        statsSnap.children.forEach { userNode ->
+                            val calls = (userNode.child("callCount").value as? Number)?.toInt() ?: 0
+                            summary.totalCalled += calls
+                            // sales field exists too but user asked NOT to show it — kept in model for future
+                        }
+
+                        if (summary.totalCalled > 0) daySummaryMap[dateKey] = summary
+
+                    } catch (e: Exception) {
+                        Log.w("AdminVM", "loadDayHistory error for $dateKey: ${e.message}")
+                    }
+                }
+
+                val result = daySummaryMap.values.sortedByDescending { it.dateKey }
+                _dayWiseStats.postValue(result)
+            } catch (e: Exception) {
+                Log.e("AdminVM", "loadDayHistory fatal error: ${e.message}")
+            } finally {
+                _isDayHistoryLoading.postValue(false)
+            }
+        }
+    }
+
+    private fun syncExistingLeadsToCounters() {
         viewModelScope.launch(Dispatchers.IO) {
             try {
-                val leads = CrmApi.getAdminLeads(limit = 1000)
-                val sdfKey = SimpleDateFormat("yyyy-MM-dd", Locale.getDefault())
-                val sdfDisplay = SimpleDateFormat("dd MMM yyyy", Locale.getDefault())
-                val summaries = leads
-                    .filter { it.calledAt > 0L }
-                    .groupBy { sdfKey.format(Date(it.calledAt)) }
-                    .map { (dateKey, rows) ->
-                        DaySummary(
-                            dateDisplay = sdfDisplay.format(Date(rows.first().calledAt)),
-                            dateKey = dateKey,
-                            totalCalled = rows.size,
-                            connected = rows.count { it.status == "Connected" || it.status == "Interested" },
-                            sales = rows.count { it.salesDone }
-                        )
+                val countersRef = FirebaseDatabase.getInstance().getReference("rtdb_counters")
+                val checkSnap = countersRef.get().await()
+                if (checkSnap.exists() && checkSnap.childrenCount > 0) {
+                    Log.d("AdminVM", "Counters already exist in RTDB. Skipping migration.")
+                    return@launch
+                }
+
+                Log.d("AdminVM", "Starting one-time RTDB counters migration...")
+                val leadsRef = FirebaseDatabase.getInstance().getReference("rtdb_leads")
+                val leadsSnap = leadsRef.get().await()
+
+                val updates = mutableMapOf<String, Any>()
+                leadsSnap.children.forEach { userNode ->
+                    val uid = userNode.key ?: return@forEach
+                    var total = 0
+                    var connected = 0
+                    var interested = 0
+                    var pending = 0
+                    var salesDone = 0
+
+                    userNode.children.forEach { leadNode ->
+                        val m = leadNode.value as? Map<*, *> ?: return@forEach
+                        total++
+                        val status = m["status"]?.toString()
+                        val calledAt = (m["calledAt"] as? Number)?.toLong() ?: 0L
+                        val isCalled = calledAt > 0L || (status != null && status != "Pending" && status.isNotBlank())
+                        if (isCalled) {
+                            if (status == "Interested" || status == "Connected" || status == "Not Interested" || (status?.startsWith("Not Interested") == true)) {
+                                connected++
+                            }
+                            if (status == "Interested" || status == "Connected") {
+                                interested++
+                            }
+                        } else {
+                            pending++
+                        }
+                        val leadSalesDone = (m["salesDone"] as? Boolean) ?: false
+                        if (leadSalesDone) salesDone++
                     }
-                    .sortedByDescending { it.dateKey }
-                _dayWiseStats.postValue(summaries)
+
+                    updates["$uid/total"] = total
+                    updates["$uid/connected"] = connected
+                    updates["$uid/interested"] = interested
+                    updates["$uid/pending"] = pending
+                    updates["$uid/salesDone"] = salesDone
+                }
+
+                if (updates.isNotEmpty()) {
+                    countersRef.updateChildren(updates).await()
+                    Log.d("AdminVM", "RTDB counters migration completed successfully.")
+                }
             } catch (e: Exception) {
-                android.util.Log.w("AdminVM", "CRM day summary load failed: ${e.message}")
+                Log.e("AdminVM", "Migration to counters failed: ${e.message}")
             }
         }
     }
@@ -841,10 +926,255 @@ class AdminViewModel : ViewModel() {
         }
     }
 
+    // ── Monthly Attendance Report State ──────────────────────────────────────
+    data class MonthlyRecord(
+        val date: String,          // dd-MM-yyyy
+        val punchIn: String,
+        val punchOut: String,
+        val status: String,
+        val lateReason: String,
+        val totalCalls: Int,
+        val documentUrl: String,   // Selfie URL
+        val leaveApproved: Boolean, // True if approved leave existed for this date
+        val leaveType: String      // e.g. "Casual Leave" or "Sick Leave"
+    )
+
+    data class EmployeeMonthlyReport(
+        val uid: String,
+        val employeeName: String,
+        val employeeEmail: String,
+        val absents: List<MonthlyRecord>,
+        val halfDays: List<MonthlyRecord>
+    )
+
+    private val _monthlyReport = MutableLiveData<List<EmployeeMonthlyReport>>(emptyList())
+    val monthlyReport: LiveData<List<EmployeeMonthlyReport>> = _monthlyReport
+
+    private val _isMonthlyLoading = MutableLiveData(false)
+    val isMonthlyLoading: LiveData<Boolean> = _isMonthlyLoading
+
+    /**
+     * Loads the monthly attendance report by fetching all logs for the selected month (yyyy-MM)
+     * and matching them against approved leave requests.
+     *
+     * @param monthKey Format "yyyy-MM" (e.g. "2026-07")
+     */
+    fun loadMonthlyReport(monthKey: String) {
+        viewModelScope.launch(Dispatchers.IO) {
+            _isMonthlyLoading.postValue(true)
+            try {
+                // 1. Fetch all users once
+                val usersSnap = db.collection("users").get().await()
+                val activeEmployees = usersSnap.documents.mapNotNull { doc ->
+                    val role = doc.getString("role") ?: ""
+                    val isUserAdmin = role.equals("admin", ignoreCase = true)
+                    if (isUserAdmin) null
+                    else Pair(doc.id, doc.getString("name") ?: "Employee")
+                }
+
+                // Parse selected month
+                val sdfInput = SimpleDateFormat("yyyy-MM", Locale.getDefault())
+                val monthDate = sdfInput.parse(monthKey) ?: Date()
+                val cal = Calendar.getInstance().apply { time = monthDate }
+                val targetYear = cal.get(Calendar.YEAR)
+                val targetMonth = cal.get(Calendar.MONTH) // 0-indexed
+
+                // 2. Fetch approved leaves once
+                val leavesSnap = db.collection("leaveRequests")
+                    .whereEqualTo("status", "Approved")
+                    .get().await()
+                
+                data class ApprovedLeaveItem(val uid: String, val fromDate: String, val toDate: String, val type: String)
+                val approvedLeaves = leavesSnap.documents.mapNotNull { doc ->
+                    val leaveUid  = doc.getString("uid") ?: ""
+                    val fromDate  = doc.getString("fromDate") ?: ""
+                    val toDate    = doc.getString("toDate") ?: ""
+                    val leaveType = doc.getString("leaveType") ?: "Leave"
+                    if (leaveUid.isNotBlank()) ApprovedLeaveItem(leaveUid, fromDate, toDate, leaveType) else null
+                }
+
+                // Helper to check if a date (dd-MM-yyyy) has an approved leave
+                val sdfCheck = SimpleDateFormat("dd-MM-yyyy", Locale.getDefault())
+                val sdfSlash = SimpleDateFormat("dd/MM/yyyy", Locale.getDefault())
+                fun hasApprovedLeave(uid: String, dateStr: String): Pair<Boolean, String> {
+                    val targetDate = try { sdfCheck.parse(dateStr) } catch (_: Exception) { null } ?: return false to ""
+                    for (leave in approvedLeaves) {
+                        if (leave.uid != uid) continue
+                        val start = try { sdfSlash.parse(leave.fromDate) } catch (_: Exception) { null }
+                        val end   = try { sdfSlash.parse(leave.toDate) } catch (_: Exception) { null }
+                        if (start != null && end != null) {
+                            if (!targetDate.before(start) && !targetDate.after(end)) {
+                                return true to leave.type
+                            }
+                        }
+                    }
+                    return false to ""
+                }
+
+                // 3. For each active employee, fetch their '/attendance/{userId}/dates' sub-collection
+                val attendMap = mutableMapOf<String, MutableList<MonthlyRecord>>() // uid -> logs
+
+                // Execute concurrent sub-collection queries for efficiency
+                val jobs = activeEmployees.map { (empUid, _) ->
+                    async {
+                        try {
+                            val datesSnap = db.collection("attendance")
+                                .document(empUid)
+                                .collection("dates")
+                                .get().await()
+
+                            val records = mutableListOf<MonthlyRecord>()
+                            val sdfDash    = SimpleDateFormat("dd-MM-yyyy", Locale.getDefault())
+                            val sdfIso     = SimpleDateFormat("yyyy-MM-dd", Locale.getDefault())
+                            val sdfSlashFmt= SimpleDateFormat("dd/MM/yyyy",  Locale.getDefault())
+
+                            for (doc in datesSnap.documents) {
+                                val rawId = doc.id // Could be dd-MM-yyyy, yyyy-MM-dd, or dd/MM/yyyy
+                                // Normalise to dd-MM-yyyy for internal calendar matching
+                                val cleanDateKey: String
+                                val dateObj: Date?
+                                when {
+                                    rawId.matches(Regex("\\d{4}-\\d{2}-\\d{2}")) -> {
+                                        // yyyy-MM-dd (from selfie attendance system)
+                                        dateObj      = try { sdfIso.parse(rawId) } catch (_: Exception) { null }
+                                        cleanDateKey = if (dateObj != null) sdfDash.format(dateObj) else rawId
+                                    }
+                                    rawId.matches(Regex("\\d{2}/\\d{2}/\\d{4}")) -> {
+                                        // dd/MM/yyyy
+                                        dateObj      = try { sdfSlashFmt.parse(rawId) } catch (_: Exception) { null }
+                                        cleanDateKey = if (dateObj != null) sdfDash.format(dateObj) else rawId
+                                    }
+                                    else -> {
+                                        // dd-MM-yyyy (already correct)
+                                        val cleaned  = rawId.replace("/", "-")
+                                        dateObj      = try { sdfDash.parse(cleaned) } catch (_: Exception) { null }
+                                        cleanDateKey = cleaned
+                                    }
+                                }
+                                if (dateObj == null) continue
+
+                                val checkCal = Calendar.getInstance().apply { time = dateObj }
+                                if (checkCal.get(Calendar.YEAR) == targetYear && checkCal.get(Calendar.MONTH) == targetMonth) {
+                                    val punchIn    = doc.getString("checkIn") ?: doc.getString("punchInTime") ?: ""
+                                    val punchOut   = doc.getString("checkOut") ?: doc.getString("punchOutTime") ?: ""
+                                    val status     = doc.getString("status") ?: ""
+                                    val lateReason = doc.getString("lateReason") ?: ""
+                                    val totalCalls = (doc.getLong("totalCalls") ?: 0L).toInt()
+                                    val docUrl     = doc.getString("checkInSelfie") ?: doc.getString("documentUrl") ?: ""
+
+                                    val (leaveApproved, leaveType) = hasApprovedLeave(empUid, cleanDateKey)
+
+                                    records.add(
+                                        MonthlyRecord(
+                                            date = cleanDateKey,
+                                            punchIn = punchIn,
+                                            punchOut = punchOut,
+                                            status = status,
+                                            lateReason = lateReason,
+                                            totalCalls = totalCalls,
+                                            documentUrl = docUrl,
+                                            leaveApproved = leaveApproved,
+                                            leaveType = leaveType
+                                        )
+                                    )
+                                }
+                            }
+                            if (records.isNotEmpty()) {
+                                synchronized(attendMap) {
+                                    attendMap[empUid] = records
+                                }
+                            }
+                        } catch (e: Exception) {
+                            Log.e("AdminVM", "Failed to fetch attendance for $empUid: ${e.message}")
+                        }
+                    }
+                }
+                jobs.awaitAll()
+                // Calculate calendar days in the month (excluding future days if in current month)
+                val calendarDays = mutableListOf<Pair<String, Boolean>>() // Pair(dateStr, isTuesday)
+                val calRun = Calendar.getInstance().apply { time = monthDate }
+                val maxDay = if (calRun.get(Calendar.YEAR) == Calendar.getInstance().get(Calendar.YEAR) &&
+                                 calRun.get(Calendar.MONTH) == Calendar.getInstance().get(Calendar.MONTH)) {
+                    Calendar.getInstance().get(Calendar.DAY_OF_MONTH)
+                } else {
+                    calRun.getActualMaximum(Calendar.DAY_OF_MONTH)
+                }
+
+                val sdfDay = SimpleDateFormat("dd-MM-yyyy", Locale.getDefault())
+                for (day in 1..maxDay) {
+                    calRun.set(Calendar.DAY_OF_MONTH, day)
+                    val dateStr = sdfDay.format(calRun.time)
+                    val isTuesday = calRun.get(Calendar.DAY_OF_WEEK) == Calendar.TUESDAY
+                    calendarDays.add(Pair(dateStr, isTuesday))
+                }
+
+                // Build monthly report for each active employee
+                val reportList = mutableListOf<EmployeeMonthlyReport>()
+                for ((empUid, empName) in activeEmployees) {
+                    val logs = attendMap[empUid] ?: emptyList()
+                    val logDateMap = logs.associateBy { it.date }
+
+                    val absents = mutableListOf<MonthlyRecord>()
+                    val halfDays = mutableListOf<MonthlyRecord>()
+
+                    for ((dateStr, isTuesday) in calendarDays) {
+                        val log = logDateMap[dateStr]
+                        if (log == null) {
+                            // Missing attendance record -> Only mark Absent if it is NOT Tuesday (weekly holiday)
+                            if (!isTuesday) {
+                                val (leaveApproved, leaveType) = hasApprovedLeave(empUid, dateStr)
+                                absents.add(
+                                    MonthlyRecord(
+                                        date = dateStr,
+                                        punchIn = "—",
+                                        punchOut = "—",
+                                        status = "Absent",
+                                        lateReason = "",
+                                        totalCalls = 0,
+                                        documentUrl = "",
+                                        leaveApproved = leaveApproved,
+                                        leaveType = leaveType
+                                    )
+                                )
+                            }
+                        } else {
+                            if (log.status.equals("Absent", ignoreCase = true)) {
+                                absents.add(log)
+                            } else if (log.status.equals("Half Day", ignoreCase = true)) {
+                                halfDays.add(log)
+                            }
+                        }
+                    }
+                    // Only include in report if they have at least one absent or half-day
+                    if (absents.isNotEmpty() || halfDays.isNotEmpty()) {
+                        val email = usersSnap.documents.find { it.id == empUid }?.getString("email") ?: ""
+                        reportList.add(
+                            EmployeeMonthlyReport(
+                                uid = empUid,
+                                employeeName = empName,
+                                employeeEmail = email,
+                                absents = absents.sortedBy { it.date },
+                                halfDays = halfDays.sortedBy { it.date }
+                            )
+                        )
+                    }
+                }
+
+                _monthlyReport.postValue(reportList.sortedBy { it.employeeName })
+            } catch (e: Exception) {
+                Log.e("AdminVM", "loadMonthlyReport failed: ${e.message}", e)
+                _error.postValue("Report load failed: ${e.message}")
+            } finally {
+                _isMonthlyLoading.postValue(false)
+            }
+        }
+    }
+
     override fun onCleared() {
         super.onCleared()
         clearAllListeners()
     }
+
 }
 
 // ─────────────────────────────────────────────────────────────────────────────

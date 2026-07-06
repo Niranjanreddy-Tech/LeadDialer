@@ -87,6 +87,9 @@ class SplashActivity : AppCompatActivity() {
         val dot1 = findViewById<View>(R.id.dot1)
         val dot2 = findViewById<View>(R.id.dot2)
         val dot3 = findViewById<View>(R.id.dot3)
+        val logoCard = findViewById<View>(R.id.logoCard)
+        val tvTitle = findViewById<View>(R.id.tvTitle)
+        val tvSubtitle = findViewById<View>(R.id.tvSubtitle)
 
         val fadeInUpBottom = AnimationUtils.loadAnimation(this, R.anim.fade_in_up).also {
             it.startOffset = 600
@@ -95,6 +98,18 @@ class SplashActivity : AppCompatActivity() {
         // Glow fade in — warm pulse behind mascot
         glow.alpha = 0f
         glow.animate().alpha(0.85f).setDuration(900).setStartDelay(100).start()
+
+        // LogoCard: fade + scale in smoothly
+        logoCard.alpha = 0f
+        logoCard.scaleX = 0.6f
+        logoCard.scaleY = 0.6f
+        logoCard.animate()
+            .alpha(1f)
+            .scaleX(1f)
+            .scaleY(1f)
+            .setDuration(800)
+            .setInterpolator(android.view.animation.OvershootInterpolator(1.5f))
+            .start()
 
         // Mascot: fade + scale in smoothly
         mascot.alpha = 0f
@@ -107,6 +122,37 @@ class SplashActivity : AppCompatActivity() {
             .setDuration(700)
             .setStartDelay(80)
             .setInterpolator(android.view.animation.OvershootInterpolator(1.1f))
+            .start()
+
+        // Mascot: vertical float animation
+        val floatAnim = android.animation.ObjectAnimator.ofFloat(mascot, "translationY", -15f, 15f).apply {
+            duration = 2500
+            repeatMode = android.animation.ValueAnimator.REVERSE
+            repeatCount = android.animation.ValueAnimator.INFINITE
+            interpolator = android.view.animation.AccelerateDecelerateInterpolator()
+        }
+        floatAnim.start()
+
+        // Title: slide from left + overshoot
+        tvTitle.alpha = 0f
+        tvTitle.translationX = -200f
+        tvTitle.animate()
+            .alpha(1f)
+            .translationX(0f)
+            .setDuration(800)
+            .setStartDelay(200)
+            .setInterpolator(android.view.animation.OvershootInterpolator(1.2f))
+            .start()
+
+        // Subtitle: slide from right + overshoot
+        tvSubtitle.alpha = 0f
+        tvSubtitle.translationX = 200f
+        tvSubtitle.animate()
+            .alpha(1f)
+            .translationX(0f)
+            .setDuration(800)
+            .setStartDelay(400)
+            .setInterpolator(android.view.animation.OvershootInterpolator(1.2f))
             .start()
 
         // Bottom group fade up

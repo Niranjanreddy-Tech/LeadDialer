@@ -448,7 +448,7 @@ class DayRowAdapter(
         }
 
         when {
-            row.holidayName != null -> {
+            row.holidayName != null && row.status.isNullOrBlank() -> {
                 holder.tvStatus.text = "${row.holidayName}"
                 holder.tvStatus.setTextColor(android.graphics.Color.parseColor("#EA580C"))
                 holder.tvStatus.backgroundTintList = android.content.res.ColorStateList.valueOf(
@@ -456,7 +456,7 @@ class DayRowAdapter(
                 holder.tvTime.text = "Holiday"
                 holder.ivPhoto.visibility = View.GONE
             }
-            row.isWeeklyOff -> {
+            row.isWeeklyOff && row.status.isNullOrBlank() -> {
                 holder.tvStatus.text = "Weekly Off"
                 holder.tvStatus.setTextColor(android.graphics.Color.parseColor("#9CA3AF"))
                 holder.tvStatus.backgroundTintList = android.content.res.ColorStateList.valueOf(
@@ -477,8 +477,15 @@ class DayRowAdapter(
                 holder.tvStatus.setTextColor(android.graphics.Color.parseColor("#EF4444"))
                 holder.tvStatus.backgroundTintList = android.content.res.ColorStateList.valueOf(
                     android.graphics.Color.parseColor("#FEE2E2"))
-                holder.tvTime.text = "Not marked"
-                holder.ivPhoto.visibility = View.GONE
+                if (!row.checkIn.isNullOrBlank()) {
+                    holder.tvTime.text = "In: ${row.checkIn}  Out: ${row.checkOut ?: "—"}"
+                    val hasSelfie = !row.checkInSelfie.isNullOrBlank() || !row.checkOutSelfie.isNullOrBlank()
+                    holder.ivPhoto.visibility = View.VISIBLE
+                    holder.ivPhoto.alpha      = if (hasSelfie) 1.0f else 0.25f
+                } else {
+                    holder.tvTime.text = "Not marked"
+                    holder.ivPhoto.visibility = View.GONE
+                }
             }
             row.status.equals("LOP", ignoreCase = true) -> {
                 holder.tvStatus.text = "LOP"

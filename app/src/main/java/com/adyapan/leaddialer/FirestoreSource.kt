@@ -15,6 +15,9 @@ import com.google.firebase.database.DataSnapshot
 import com.google.firebase.database.DatabaseError
 import com.google.firebase.database.FirebaseDatabase
 import com.google.firebase.database.ValueEventListener
+import java.text.SimpleDateFormat
+import java.util.Date
+import java.util.Locale
 
 object FirestoreSource {
 
@@ -68,6 +71,44 @@ object FirestoreSource {
     private fun attendDocId(uid: String, date: String) =
         "${uid}_${date.replace("/", "-")}"
 
+    fun getLeadCountersState(status: String?, salesDone: Boolean): Map<String, Long> {
+        val stats = mutableMapOf<String, Long>()
+        stats["total"] = 1L
+        val isCalled = (status != null && status != "Pending" && status.isNotBlank())
+        if (isCalled) {
+            stats["pending"] = 0L
+            if (status == "Interested" || status == "Connected" || status == "Not Interested" || (status?.startsWith("Not Interested") == true)) {
+                stats["connected"] = 1L
+            } else {
+                stats["connected"] = 0L
+            }
+            if (status == "Interested" || status == "Connected") {
+                stats["interested"] = 1L
+            } else {
+                stats["interested"] = 0L
+            }
+        } else {
+            stats["pending"] = 1L
+            stats["connected"] = 0L
+            stats["interested"] = 0L
+        }
+        stats["salesDone"] = if (salesDone) 1L else 0L
+        return stats
+    }
+
+    fun adjustLeadCounters(userId: String, diffs: Map<String, Long>) {
+        val ref = FirebaseDatabase.getInstance().getReference("rtdb_counters").child(userId)
+        ref.runTransaction(object : com.google.firebase.database.Transaction.Handler {
+            override fun doTransaction(currentData: com.google.firebase.database.MutableData): com.google.firebase.database.Transaction.Result {
+                diffs.forEach { (key, delta) ->
+                    val curVal = (currentData.child(key).value as? Number)?.toLong() ?: 0L
+                    currentData.child(key).value = curVal + delta
+                }
+                return com.google.firebase.database.Transaction.success(currentData)
+            }
+            override fun onComplete(error: com.google.firebase.database.DatabaseError?, committed: Boolean, currentData: com.google.firebase.database.DataSnapshot?) {}
+        })
+    }
 
     /** Fetches display name of an employee by their UID from the users collection. */
     suspend fun getEmployeeDisplayName(uid: String): String {
@@ -83,12 +124,22 @@ object FirestoreSource {
         }
     }
 
+    /** Fetches email of an employee by their UID from the users collection. */
+    suspend fun getEmployeeEmail(uid: String): String? {
+        return try {
+            val doc = usersCol.document(uid).get().await()
+            doc.getString("email")
+        } catch (e: Exception) {
+            Log.e(TAG, "getEmployeeEmail error: ${e.message}")
+            null
+        }
+    }
+
     suspend fun saveLead(lead: Lead): String? {
         val uid = currentUid() ?: return null
         val docId = leadDocId(uid, lead.phone)
 
         val targetUserId = lead.calledBy.ifBlank { uid }
-        // ALL leads go to RTDB. Only salesDone=true gets a Firestore backup (for admin reporting).
         val isPremium = lead.salesDone
 
         return try {
@@ -113,19 +164,48 @@ object FirestoreSource {
                 "updatedAt"    to FieldValue.serverTimestamp()
             )
 
+            // ── STEP 1: Fetch old status to compute counter delta ──
+            var oldStats: Map<String, Long>? = null
+            try {
+                val oldSnap = rtdb.child(targetUserId).child(docId).get().await()
+                if (oldSnap.exists()) {
+                    val oldMap = oldSnap.value as? Map<*, *>
+                    val oldStatus = oldMap?.get("status")?.toString()
+                    val oldSalesDone = (oldMap?.get("salesDone") as? Boolean) ?: false
+                    oldStats = getLeadCountersState(oldStatus, oldSalesDone)
+                } else {
+                    val fsDoc = leadsCol.document(docId).get().await()
+                    if (fsDoc.exists()) {
+                        val oldStatus = fsDoc.getString("status")
+                        val oldSalesDone = fsDoc.getBoolean("salesDone") ?: false
+                        oldStats = getLeadCountersState(oldStatus, oldSalesDone)
+                    }
+                }
+            } catch (ce: Exception) {
+                Log.w(TAG, "saveLead: Failed to fetch old state for counters, assuming new: ${ce.message}")
+            }
+
+            val newStats = getLeadCountersState(lead.status, lead.salesDone)
+            val diffs = mutableMapOf<String, Long>()
+            if (oldStats != null) {
+                newStats.forEach { (k, v) ->
+                    diffs[k] = v - (oldStats[k] ?: 0L)
+                }
+            } else {
+                diffs.putAll(newStats)
+            }
+            adjustLeadCounters(targetUserId, diffs)
+
+            // ── STEP 2: Save lead content ──
             if (isPremium) {
-                // Save to Firestore (High-value lead)
                 leadsCol.document(docId).set(data, SetOptions.merge()).await()
                 salesCol.document(docId).set(data, SetOptions.merge()).await()
-                // Remove from RTDB if it existed there
                 rtdb.child(targetUserId).child(docId).removeValue().await()
                 Log.d(TAG, "saveLead (Premium) OK: $docId")
             } else {
-                // Save to RTDB (Pending/Raw lead) to save costs
                 val rtdbData = data.toMutableMap()
-                rtdbData["updatedAt"] = System.currentTimeMillis() // RTDB uses Long timestamp
+                rtdbData["updatedAt"] = System.currentTimeMillis()
                 rtdb.child(targetUserId).child(docId).setValue(rtdbData).await()
-                // Remove from Firestore if it was downgraded
                 leadsCol.document(docId).delete().await()
                 salesCol.document(docId).delete().await()
                 Log.d(TAG, "saveLead (RTDB) OK: $docId")
@@ -144,7 +224,6 @@ object FirestoreSource {
         val empName = if (targetUserId == null) {
             user?.displayName?.takeIf { it.isNotBlank() } ?: user?.email?.substringBefore("@") ?: "Employee"
         } else {
-            // Try to fetch the target employee's real name from Firestore users collection
             try {
                 getEmployeeDisplayName(targetUserId)
             } catch (e: Exception) {
@@ -153,7 +232,16 @@ object FirestoreSource {
         }
 
         return try {
-            // Write ALL bulk uploads to RTDB to save 90% cost
+            // Update counters in batch (assuming new leads)
+            val batchDiffs = mutableMapOf<String, Long>()
+            leads.forEach { lead ->
+                val leadStats = getLeadCountersState(lead.status, lead.salesDone)
+                leadStats.forEach { (k, v) ->
+                    batchDiffs[k] = (batchDiffs[k] ?: 0L) + v
+                }
+            }
+            adjustLeadCounters(uid, batchDiffs)
+
             val targetRef = rtdb.child(uid)
             leads.chunked(400).forEach { chunk ->
                 val updates = mutableMapOf<String, Any>()
@@ -190,6 +278,31 @@ object FirestoreSource {
         val uid = currentUid() ?: return false
         val docId = leadDocId(uid, phone)
         return try {
+            var oldStats: Map<String, Long>? = null
+            try {
+                val oldSnap = rtdb.child(uid).child(docId).get().await()
+                if (oldSnap.exists()) {
+                    val oldMap = oldSnap.value as? Map<*, *>
+                    val oldStatus = oldMap?.get("status")?.toString()
+                    val oldSalesDone = (oldMap?.get("salesDone") as? Boolean) ?: false
+                    oldStats = getLeadCountersState(oldStatus, oldSalesDone)
+                } else {
+                    val fsDoc = leadsCol.document(docId).get().await()
+                    if (fsDoc.exists()) {
+                        val oldStatus = fsDoc.getString("status")
+                        val oldSalesDone = fsDoc.getBoolean("salesDone") ?: false
+                        oldStats = getLeadCountersState(oldStatus, oldSalesDone)
+                    }
+                }
+            } catch (ce: Exception) {
+                Log.w(TAG, "deleteLead: Failed to fetch old state for counters: ${ce.message}")
+            }
+
+            if (oldStats != null) {
+                val diffs = oldStats.mapValues { -it.value }
+                adjustLeadCounters(uid, diffs)
+            }
+
             leadsCol.document(docId).delete().await()
             rtdb.child(uid).child(docId).removeValue().await()
             Log.d(TAG, "deleteLead OK: $docId")
@@ -204,6 +317,16 @@ object FirestoreSource {
     suspend fun deleteAllLeads(): Boolean {
         val uid = currentUid() ?: return false
         return try {
+            // Reset counters to 0
+            val ref = FirebaseDatabase.getInstance().getReference("rtdb_counters").child(uid)
+            ref.setValue(mapOf(
+                "total" to 0L,
+                "connected" to 0L,
+                "interested" to 0L,
+                "pending" to 0L,
+                "salesDone" to 0L
+            )).await()
+
             val snapshot = leadsCol.whereEqualTo("userId", uid).get().await()
             snapshot.documents.chunked(400).forEach { chunk ->
                 val batch = db.batch()
@@ -467,9 +590,15 @@ object FirestoreSource {
         try {
             // ── Try Firestore first (Hot/Interested leads live here) ──────────────
             var inFirestore = false
+            var oldStats: Map<String, Long>? = null
             try {
                 val docSnap = leadsCol.document(firestoreId).get().await()
                 inFirestore = docSnap.exists()
+                if (inFirestore) {
+                    val oldStatus = docSnap.getString("status")
+                    val oldSalesDone = docSnap.getBoolean("salesDone") ?: false
+                    oldStats = getLeadCountersState(oldStatus, oldSalesDone)
+                }
             } catch (e: Exception) {
                 Log.w(TAG, "updateSalesDone: Firestore get failed, moving to RTDB. Error: ${e.message}")
                 inFirestore = false
@@ -490,6 +619,16 @@ object FirestoreSource {
                 } else {
                     salesCol.document(firestoreId).delete().await()
                 }
+
+                // Adjust counters
+                if (oldStats != null) {
+                    val docSnap = leadsCol.document(firestoreId).get().await()
+                    val newStatus = docSnap.getString("status")
+                    val newStats = getLeadCountersState(newStatus, salesDone)
+                    val diffs = oldStats.keys.associateWith { k -> (newStats[k] ?: 0L) - (oldStats[k] ?: 0L) }
+                    adjustLeadCounters(targetUid, diffs)
+                }
+
                 Log.d(TAG, "updateSalesDone (Firestore) OK: $firestoreId → $salesDone")
                 return true
             }
@@ -505,6 +644,9 @@ object FirestoreSource {
             }
 
             val map = rtdbSnap.value as? Map<*, *> ?: return false
+            val oldStatus = map["status"]?.toString()
+            val oldSalesDone = (map["salesDone"] as? Boolean) ?: false
+            val rtdbOldStats = getLeadCountersState(oldStatus, oldSalesDone)
 
             if (salesDone) {
                 // Promote to Firestore so it becomes a "premium" lead
@@ -528,12 +670,24 @@ object FirestoreSource {
                 leadsCol.document(firestoreId).set(data, SetOptions.merge()).await()
                 salesCol.document(firestoreId).set(data, SetOptions.merge()).await()
                 rtdbRef.removeValue().await()          // remove from RTDB after promoting
+                
+                // Adjust counters
+                val newStats = getLeadCountersState(oldStatus, true)
+                val diffs = rtdbOldStats.keys.associateWith { k -> (newStats[k] ?: 0L) - (rtdbOldStats[k] ?: 0L) }
+                adjustLeadCounters(targetUid, diffs)
+                
                 Log.d(TAG, "updateSalesDone: RTDB lead promoted to Firestore — $firestoreId")
             } else {
                 // Just flip the flag in RTDB (no promotion needed)
                 rtdbRef.child("salesDone").setValue(false).await()
                 rtdbRef.child("updatedAt").setValue(System.currentTimeMillis()).await()
                 salesCol.document(firestoreId).delete().await()
+                
+                // Adjust counters
+                val newStats = getLeadCountersState(oldStatus, false)
+                val diffs = rtdbOldStats.keys.associateWith { k -> (newStats[k] ?: 0L) - (rtdbOldStats[k] ?: 0L) }
+                adjustLeadCounters(targetUid, diffs)
+                
                 Log.d(TAG, "updateSalesDone (RTDB) OK: $firestoreId → false")
             }
             return true
@@ -558,8 +712,42 @@ object FirestoreSource {
                 "calledAt" to record.calledAt,
                 "note"     to record.note          // Custom message for admin to see
             )
-            rtdbCalls.child(uid).child(docId).setValue(data).await()
-            Log.d(TAG, "saveCallRecord (RTDB) OK: $docId")
+
+            // Check if this record already exists before writing
+            // This prevents double-counting dailyStats when both auto-log AND popup call this
+            val recordRef = rtdbCalls.child(uid).child(docId)
+            val existingSnap = recordRef.get().await()
+            val isNewRecord  = !existingSnap.exists()
+
+            // Always update/set the record data (idempotent — same docId overwrites)
+            recordRef.setValue(data).await()
+            Log.d(TAG, "saveCallRecord (RTDB) OK: $docId | isNew=$isNewRecord")
+
+            // Only increment dailyStats counter for NEW records
+            // If record already exists (auto-log was counted), just update data — no double count
+            if (isNewRecord) {
+                val todayStr = SimpleDateFormat("yyyy-MM-dd", Locale.getDefault()).format(Date(record.calledAt))
+                val statsRef = FirebaseDatabase.getInstance().getReference("dailyStats").child(todayStr).child(uid)
+                statsRef.runTransaction(object : com.google.firebase.database.Transaction.Handler {
+                    override fun doTransaction(currentData: com.google.firebase.database.MutableData): com.google.firebase.database.Transaction.Result {
+                        val count = (currentData.child("callCount").value as? Number)?.toLong() ?: 0L
+                        val dur   = (currentData.child("callDuration").value as? Number)?.toLong() ?: 0L
+                        val sales = (currentData.child("salesCount").value as? Number)?.toLong() ?: 0L
+
+                        currentData.child("callCount").value = count + 1
+                        currentData.child("callDuration").value = dur + record.duration
+                        if (record.status == "Sales Done" || record.status == "Sale Done") {
+                            currentData.child("salesCount").value = sales + 1
+                        }
+                        return com.google.firebase.database.Transaction.success(currentData)
+                    }
+                    override fun onComplete(error: com.google.firebase.database.DatabaseError?, committed: Boolean, currentData: com.google.firebase.database.DataSnapshot?) {}
+                })
+                Log.d(TAG, "dailyStats incremented for new record: $docId")
+            } else {
+                Log.d(TAG, "dailyStats NOT incremented — record already existed: $docId")
+            }
+
             true
         } catch (e: Exception) {
             Log.e(TAG, "saveCallRecord (RTDB) error: ${e.message}")
@@ -1030,5 +1218,329 @@ object FirestoreSource {
             trySend(sales)
         }
         awaitClose { registration.remove() }
+    }
+
+    // ─────────────────────────────────────────────────────────────────────────
+    // ── WORK STATUS (Active / Inactive) ──────────────────────────────────────
+    // ─────────────────────────────────────────────────────────────────────────
+
+    /**
+     * Updates the current user's work status in Firestore and sends a push
+     * notification to all admin and HR users.
+     *
+     * @param status   "active" or "inactive"
+     * @param reason   Reason for going inactive (empty string when going active)
+     * @param name     Employee display name (for the notification message)
+     * @param context  Android context (needed for GasNotificationSender)
+     * @param inactiveSinceMs  Timestamp when employee went inactive (0 if going active)
+     */
+    suspend fun updateWorkStatus(
+        status: String,
+        reason: String,
+        name: String,
+        context: android.content.Context,
+        inactiveSinceMs: Long = 0L
+    ): Boolean {
+        val uid = currentUid() ?: return false
+        return try {
+            val now     = System.currentTimeMillis()
+            val today   = java.text.SimpleDateFormat("yyyy-MM-dd", java.util.Locale.getDefault()).format(java.util.Date(now))
+            val timeStr = java.text.SimpleDateFormat("hh:mm a", java.util.Locale.getDefault()).format(java.util.Date(now))
+
+            val data = mutableMapOf<String, Any>(
+                "workStatus"        to status,
+                "statusReason"      to reason,
+                "statusChangedAt"   to com.google.firebase.firestore.FieldValue.serverTimestamp(),
+                "statusChangedAtMs" to now
+            )
+
+            // ── Accumulate total inactive time per day ──────────────────────
+            if (status == "active") {
+                // Read current doc to get last inactive start time and today's accumulated total
+                val doc = usersCol.document(uid).get().await()
+                val lastInactiveMs  = doc.getLong("statusChangedAtMs") ?: 0L
+                val lastStatus      = doc.getString("workStatus") ?: "active"
+                val storedDate      = doc.getString("inactiveMsDate") ?: ""
+                val storedTotal     = doc.getLong("totalInactiveMsToday") ?: 0L
+
+                if (lastStatus == "inactive" && lastInactiveMs > 0L) {
+                    val sessionMs  = now - lastInactiveMs
+                    // Reset total if it's a new day
+                    val prevTotal  = if (storedDate == today) storedTotal else 0L
+                    val newTotal   = prevTotal + sessionMs
+
+                    data["totalInactiveMsToday"] = newTotal
+                    data["inactiveMsDate"]        = today
+                    Log.d(TAG, "Inactive session: ${sessionMs/60_000}m, Today total: ${newTotal/60_000}m")
+
+                    // ── Write to inactive_daily_logs (permanent history) ─────
+                    val logDocId = "${uid}_$today"
+                    val logRef   = db.collection("inactive_daily_logs").document(logDocId)
+                    logRef.set(
+                        mapOf(
+                            "uid"       to uid,
+                            "name"      to name,
+                            "date"      to today,
+                            "totalMs"   to newTotal,
+                            "reason"    to reason,   // Save reason for admin history view
+                            "updatedAt" to now
+                        ),
+                        com.google.firebase.firestore.SetOptions.merge()
+                    ).addOnFailureListener { e ->
+                        Log.w(TAG, "inactive_daily_logs write failed: ${e.message}")
+                    }
+                }
+            } else if (status == "inactive") {
+                data["inactiveMsDate"] = today
+            }
+            // ── End accumulation ────────────────────────────────────────────
+
+            usersCol.document(uid).update(data).await()
+            Log.d(TAG, "updateWorkStatus OK: $status for $name")
+
+            // Write status transition log
+            val logData = mapOf(
+                "employeeName" to name,
+                "employeeUid"  to uid,
+                "status"       to status,
+                "reason"       to reason,
+                "timestamp"    to now
+            )
+            db.collection("work_status_logs").add(logData).addOnFailureListener {
+                Log.e(TAG, "Failed to write status log: ${it.message}")
+            }
+
+            // Build notification message
+            val (notifTitle, notifBody) = if (status == "inactive") {
+                val t = "🔴 $name — Went Inactive"
+                val b = "Reason: $reason • Since $timeStr"
+                t to b
+            } else {
+                val durationMs = if (inactiveSinceMs > 0L) now - inactiveSinceMs else 0L
+                val mins = (durationMs / 60_000).toInt()
+                val t = "🟢 $name — Back Active"
+                val b = if (mins > 0) "Was inactive for $mins minutes" else "Is now active"
+                t to b
+            }
+
+            // Send notification to all admins and HRs
+            val tokens = fetchAdminAndHRTokens()
+            tokens.forEach { token ->
+                if (token.isNotBlank()) {
+                    GasNotificationSender.sendNotification(context, token, notifTitle, notifBody)
+                }
+            }
+            Log.d(TAG, "Status notifications sent to ${tokens.size} admin/HR token(s)")
+            true
+        } catch (e: Exception) {
+            Log.e(TAG, "updateWorkStatus error: ${e.message}")
+            false
+        }
+    }
+
+    /** Returns the current work status of the logged-in user ("active" or "inactive"). */
+    suspend fun getWorkStatus(): String {
+        val uid = currentUid() ?: return "active"
+        return try {
+            val doc = usersCol.document(uid).get().await()
+            doc.getString("workStatus") ?: "active"
+        } catch (e: Exception) {
+            Log.e(TAG, "getWorkStatus error: ${e.message}")
+            "active"
+        }
+    }
+
+    /** Returns the timestamp (ms) when the user last went inactive, or 0 if active. */
+    suspend fun getStatusChangedAtMs(): Long {
+        val uid = currentUid() ?: return 0L
+        return try {
+            val doc = usersCol.document(uid).get().await()
+            doc.getLong("statusChangedAtMs") ?: 0L
+        } catch (e: Exception) { 0L }
+    }
+
+    /**
+     * Real-time Flow of all employees' work statuses.
+     * Emits a list of maps: [{uid, name, workStatus, statusReason, statusChangedAtMs}]
+     * Used by the admin panel to show live 🟢/🔴 indicators.
+     */
+    fun observeAllEmployeeStatuses(): Flow<List<Map<String, Any?>>> = callbackFlow {
+        val registration = usersCol.addSnapshotListener { snapshot, error ->
+            if (error != null) {
+                Log.e(TAG, "observeAllEmployeeStatuses error: ${error.message}")
+                return@addSnapshotListener
+            }
+            val list = snapshot?.documents?.map { doc ->
+                mapOf(
+                    "uid"                  to doc.id,
+                    "name"                 to (doc.getString("name") ?: doc.getString("displayName") ?: "Employee"),
+                    "workStatus"           to (doc.getString("workStatus") ?: "active"),
+                    "statusReason"         to (doc.getString("statusReason") ?: ""),
+                    "statusChangedAtMs"    to (doc.getLong("statusChangedAtMs") ?: 0L),
+                    "totalInactiveMsToday" to (doc.getLong("totalInactiveMsToday") ?: 0L),
+                    "inactiveMsDate"       to (doc.getString("inactiveMsDate") ?: "")
+                )
+            } ?: emptyList()
+            trySend(list)
+        }
+        awaitClose { registration.remove() }
+    }
+
+    /**
+     * Fetches last [days] days of inactive records from inactive_daily_logs.
+     * Returns list sorted by date DESC then totalMs DESC (highest inactive first per day).
+     * Each item: { uid, name, date, totalMs, updatedAt }
+     */
+    suspend fun getInactiveDailyLogs(days: Int = 7): List<Map<String, Any>> {
+        return try {
+            val sdf   = java.text.SimpleDateFormat("yyyy-MM-dd", java.util.Locale.getDefault())
+            val cal   = java.util.Calendar.getInstance()
+            val cutoff = cal.apply { add(java.util.Calendar.DAY_OF_YEAR, -(days - 1)) }.time
+            val cutoffStr = sdf.format(cutoff)
+
+            val snap = db.collection("inactive_daily_logs")
+                .whereGreaterThanOrEqualTo("date", cutoffStr)
+                .orderBy("date", com.google.firebase.firestore.Query.Direction.DESCENDING)
+                .orderBy("totalMs", com.google.firebase.firestore.Query.Direction.DESCENDING)
+                .get().await()
+
+            snap.documents.mapNotNull { doc ->
+                val uid     = doc.getString("uid")     ?: return@mapNotNull null
+                val name    = doc.getString("name")    ?: return@mapNotNull null
+                val date    = doc.getString("date")    ?: return@mapNotNull null
+                val totalMs = doc.getLong("totalMs")   ?: 0L
+                val reason  = doc.getString("reason")  ?: ""
+                if (totalMs <= 0L) return@mapNotNull null
+                mapOf(
+                    "uid"     to uid,
+                    "name"    to name,
+                    "date"    to date,
+                    "totalMs" to totalMs,
+                    "reason"  to reason
+                )
+            }
+        } catch (e: Exception) {
+            Log.e(TAG, "getInactiveDailyLogs error: ${e.message}")
+            emptyList()
+        }
+    }
+
+    /**
+     * Fetches last [days] days of inactive records for a SPECIFIC employee by UID.
+     * Returns list sorted by date DESC — most recent first.
+     * Each item: { uid, name, date, totalMs, reason }
+     */
+    suspend fun getInactiveDailyLogsByUid(uid: String, days: Int = 7): List<Map<String, Any>> {
+        return try {
+            val sdf    = java.text.SimpleDateFormat("yyyy-MM-dd", java.util.Locale.getDefault())
+            val cal    = java.util.Calendar.getInstance()
+            val cutoff = cal.apply { add(java.util.Calendar.DAY_OF_YEAR, -(days - 1)) }.time
+            val cutoffStr = sdf.format(cutoff)
+
+            val snap = db.collection("inactive_daily_logs")
+                .whereEqualTo("uid", uid)
+                .whereGreaterThanOrEqualTo("date", cutoffStr)
+                .orderBy("date", com.google.firebase.firestore.Query.Direction.DESCENDING)
+                .get().await()
+
+            snap.documents.mapNotNull { doc ->
+                val docDate   = doc.getString("date")    ?: return@mapNotNull null
+                val totalMs   = doc.getLong("totalMs")   ?: 0L
+                val docReason = doc.getString("reason")  ?: ""
+                val docName   = doc.getString("name")    ?: ""
+                if (totalMs <= 0L) return@mapNotNull null
+                mapOf(
+                    "uid"     to uid,
+                    "name"    to docName,
+                    "date"    to docDate,
+                    "totalMs" to totalMs,
+                    "reason"  to docReason
+                )
+            }
+        } catch (e: Exception) {
+            Log.e(TAG, "getInactiveDailyLogsByUid error for $uid: ${e.message}")
+            emptyList()
+        }
+    }
+
+    /**
+     * Fetches FCM tokens of all admin and HR users from the users collection.
+     * Used to send targeted status-change notifications only to managers.
+     */
+    private suspend fun fetchAdminAndHRTokens(): List<String> {
+        return try {
+            val adminDocs = adminsCol.get().await()
+            val adminUids = adminDocs.documents.map { it.id }.toSet()
+
+            val hrDocs = db.collection("hrs").get().await()
+            val hrUids = hrDocs.documents.map { it.id }.toSet()
+
+            val managerUids = adminUids + hrUids
+
+            val userDocs = usersCol.get().await()
+            val tokens = mutableListOf<String>()
+
+            userDocs.documents.forEach { doc ->
+                val uid  = doc.id
+                val role = doc.getString("role")?.lowercase(java.util.Locale.ROOT) ?: ""
+                val isAdminOrHR = uid in managerUids || role == "admin" || role == "hr"
+                if (isAdminOrHR) {
+                    // Try fcmToken field first, then token field as fallback
+                    val token = doc.getString("fcmToken")?.takeIf { it.isNotBlank() }
+                        ?: doc.getString("token")?.takeIf { it.isNotBlank() }
+                    if (!token.isNullOrBlank()) tokens.add(token)
+                }
+            }
+
+            // Also directly read from admins collection for any stored tokens there
+            adminDocs.documents.forEach { doc ->
+                val token = doc.getString("fcmToken")?.takeIf { it.isNotBlank() }
+                    ?: doc.getString("token")?.takeIf { it.isNotBlank() }
+                if (!token.isNullOrBlank() && !tokens.contains(token)) tokens.add(token)
+            }
+
+            Log.d(TAG, "fetchAdminAndHRTokens: found ${tokens.size} tokens")
+            tokens
+        } catch (e: Exception) {
+            Log.e(TAG, "fetchAdminAndHRTokens error: ${e.message}")
+            emptyList()
+        }
+    }
+
+    /**
+     * Sends an overstay alert notification to admins if employee has been
+     * inactive for more than [thresholdMinutes] minutes.
+     * Call this from a periodic worker or coroutine check.
+     */
+    suspend fun sendOverstayAlertIfNeeded(
+        context: android.content.Context,
+        thresholdMinutes: Int = 45
+    ) {
+        val uid = currentUid() ?: return
+        try {
+            val doc = usersCol.document(uid).get().await()
+            val workStatus = doc.getString("workStatus") ?: "active"
+            if (workStatus != "inactive") return
+
+            val sinceMs = doc.getLong("statusChangedAtMs") ?: return
+            val elapsedMins = ((System.currentTimeMillis() - sinceMs) / 60_000).toInt()
+            if (elapsedMins < thresholdMinutes) return
+
+            val name   = doc.getString("name") ?: doc.getString("displayName") ?: "Employee"
+            val reason = doc.getString("statusReason") ?: ""
+
+            val title = "⚠️ $name — Still Inactive"
+            val body  = "On break for $elapsedMins minutes${if (reason.isNotBlank()) " — Reason: $reason" else ""}"
+
+            val tokens = fetchAdminAndHRTokens()
+            tokens.forEach { token ->
+                if (token.isNotBlank()) {
+                    GasNotificationSender.sendNotification(context, token, title, body)
+                }
+            }
+            Log.d(TAG, "Overstay alert sent: $elapsedMins min inactive")
+        } catch (e: Exception) {
+            Log.e(TAG, "sendOverstayAlertIfNeeded error: ${e.message}")
+        }
     }
 }

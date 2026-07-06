@@ -6,6 +6,9 @@ import android.net.Uri
 import android.os.Bundle
 import android.telecom.TelecomManager
 import android.util.Log
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
 
 object CallManager {
 
@@ -34,9 +37,10 @@ object CallManager {
      * Called by both [onCallInitiated] and [placeCall].
      */
     private fun saveCallPrefs(context: Context, lead: Lead) {
+        val startTime = System.currentTimeMillis()
         context.getSharedPreferences(PREF_NAME, Context.MODE_PRIVATE)
             .edit()
-            .putLong(KEY_START,       System.currentTimeMillis())
+            .putLong(KEY_START,       startTime)
             .putLong(KEY_ACTUAL_END,  0L)
             .putLong(KEY_OFFHOOK_TIME, 0L)
             .putBoolean(KEY_CONNECTED, false)
@@ -45,6 +49,26 @@ object CallManager {
             .putBoolean(KEY_PENDING,  true)
             .putBoolean("is_incoming_call", false)
             .apply()
+
+        // ── AUTO-LOG: Save preliminary record immediately so this call is
+        //    always in history even if popup is dismissed or never shown.
+        CoroutineScope(Dispatchers.IO).launch {
+            try {
+                val db  = AppDatabase.getInstance(context)
+                val dao = db.callRecordDao()
+                val preliminary = CallRecord(
+                    phone    = lead.phone.filter { it.isDigit() },
+                    name     = lead.name,
+                    duration = 0L,
+                    calledAt = startTime,
+                    status   = "Dialed"
+                )
+                dao.insert(preliminary)
+                Log.d(TAG, "AUTO-LOG: preliminary record saved for ${lead.name}")
+            } catch (e: Exception) {
+                Log.e(TAG, "AUTO-LOG: failed to save preliminary record: ${e.message}")
+            }
+        }
     }
 
     /**
@@ -162,7 +186,8 @@ object CallManager {
                             val timestamp = it.getLong(dateIndex)
                             val dur = it.getLong(durationIndex)
                             // If the call log timestamp is after our start time - 30 seconds
-                            if (timestamp > startTime - 30000L && System.currentTimeMillis() - timestamp < 120000L) {
+                            // Window: 30 minutes (handles long calls of 15+ minutes)
+                            if (timestamp > startTime - 30000L && System.currentTimeMillis() - timestamp < 1800000L) {
                                 finalEnd = timestamp + (dur * 1000)
                                 callLogDuration = dur
                                 Log.d(TAG, "Fallback call log match found: duration=$dur, timestamp=$timestamp")

@@ -157,15 +157,7 @@ class HRPanelActivity : AppCompatActivity() {
 // ── CUSTOM THEME ──
 @Composable
 fun HRPortalTheme(content: @Composable () -> Unit) {
-    MaterialTheme(
-        colorScheme = lightColorScheme(
-            primary = Color(0xFFFF6A00),
-            secondary = Color(0xFFFF8533),
-            background = Color(0xFFFAF9F6),
-            surface = Color(0xFFFFFFFF)
-        ),
-        content = content
-    )
+    com.adyapan.leaddialer.ui.theme.LeadDialerTheme(content = content)
 }
 
 // ── MAIN PORTAL LAYOUT ──
@@ -341,6 +333,11 @@ fun DashboardScreen(viewModel: AdminViewModel) {
     val userProfiles by viewModel.userProfiles.observeAsState(emptyList())
     val todayAttendance by viewModel.todayAttendance.observeAsState(emptyMap())
     val leaveRequests by FirestoreSource.leaveRequestsFlow().collectAsState(initial = emptyList())
+
+    var showNotificationsDialog by remember { mutableStateOf(false) }
+    if (showNotificationsDialog) {
+        NotificationsDialog(onDismiss = { showNotificationsDialog = false })
+    }
     val pendingLeavesCount = remember(leaveRequests) { leaveRequests.count { it.status == "Pending" } }
 
     val totalEmployees = employees.size
@@ -482,24 +479,46 @@ fun DashboardScreen(viewModel: AdminViewModel) {
                             color = Color(0xFF0F172A)
                         )
                     }
-                    Card(
-                        shape = CircleShape,
-                        colors = CardDefaults.cardColors(containerColor = Color.White),
-                        elevation = CardDefaults.cardElevation(defaultElevation = 2.dp),
-                        modifier = Modifier.size(42.dp)
-                    ) {
-                        Box(
-                            modifier = Modifier
-                                .fillMaxSize()
-                                .clickable { viewModel.loadAllEmployeeData() },
-                            contentAlignment = Alignment.Center
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        Card(
+                            shape = CircleShape,
+                            colors = CardDefaults.cardColors(containerColor = Color.White),
+                            elevation = CardDefaults.cardElevation(defaultElevation = 2.dp),
+                            modifier = Modifier.size(42.dp)
                         ) {
-                            Icon(
-                                imageVector = Icons.Default.Refresh,
-                                contentDescription = "Refresh",
-                                tint = Color(0xFF475569),
-                                modifier = Modifier.size(20.dp)
-                            )
+                            Box(
+                                modifier = Modifier
+                                    .fillMaxSize()
+                                    .clickable { showNotificationsDialog = true },
+                                contentAlignment = Alignment.Center
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Default.Notifications,
+                                    contentDescription = "Notifications",
+                                    tint = Color(0xFFFF6A00),
+                                    modifier = Modifier.size(20.dp)
+                                )
+                            }
+                        }
+                        Card(
+                            shape = CircleShape,
+                            colors = CardDefaults.cardColors(containerColor = Color.White),
+                            elevation = CardDefaults.cardElevation(defaultElevation = 2.dp),
+                            modifier = Modifier.size(42.dp)
+                        ) {
+                            Box(
+                                modifier = Modifier
+                                    .fillMaxSize()
+                                    .clickable { viewModel.loadAllEmployeeData() },
+                                contentAlignment = Alignment.Center
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Default.Refresh,
+                                    contentDescription = "Refresh",
+                                    tint = Color(0xFF475569),
+                                    modifier = Modifier.size(20.dp)
+                                )
+                            }
                         }
                     }
                 }

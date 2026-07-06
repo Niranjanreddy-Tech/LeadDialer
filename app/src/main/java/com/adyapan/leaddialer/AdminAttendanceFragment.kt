@@ -80,6 +80,68 @@ fun AdminAttendanceScreen(
     viewModel: AdminViewModel,
     onItemClick: (EmployeeSummary) -> Unit
 ) {
+    var activeTab by remember { mutableStateOf("Daily") } // "Daily" or "Monthly"
+
+    Column(modifier = Modifier.fillMaxSize()) {
+        // Tab Selector Row
+        TabSelector(
+            activeTab = activeTab,
+            onTabSelected = { activeTab = it }
+        )
+
+        if (activeTab == "Daily") {
+            DailyInspectionView(viewModel = viewModel, onItemClick = onItemClick)
+        } else {
+            MonthlyReportView(viewModel = viewModel)
+        }
+    }
+}
+
+@Composable
+fun TabSelector(
+    activeTab: String,
+    onTabSelected: (String) -> Unit
+) {
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(horizontal = 16.dp, vertical = 8.dp)
+            .background(Color(0xFFE2E8F0), shape = RoundedCornerShape(12.dp))
+            .padding(4.dp),
+        horizontalArrangement = Arrangement.spacedBy(4.dp)
+    ) {
+        val tabs = listOf("Daily" to "Daily Inspection", "Monthly" to "Monthly Report")
+        tabs.forEach { (key, title) ->
+            val isSelected = activeTab == key
+            val bg = if (isSelected) Color.White else Color.Transparent
+            val textCol = if (isSelected) Color(0xFFFF6A00) else Color(0xFF64748B)
+            
+            Box(
+                modifier = Modifier
+                    .weight(1f)
+                    .clip(RoundedCornerShape(8.dp))
+                    .background(bg)
+                    .clickable { onTabSelected(key) }
+                    .padding(vertical = 10.dp),
+                contentAlignment = Alignment.Center
+            ) {
+                Text(
+                    text = title,
+                    fontSize = 14.sp,
+                    fontWeight = FontWeight.Bold,
+                    fontFamily = NunitoFamily,
+                    color = textCol
+                )
+            }
+        }
+    }
+}
+
+@Composable
+fun DailyInspectionView(
+    viewModel: AdminViewModel,
+    onItemClick: (EmployeeSummary) -> Unit
+) {
     val employees by viewModel.employees.observeAsState(emptyList())
     val todayAttendance by viewModel.todayAttendance.observeAsState(emptyMap())
     val isLoading by viewModel.isLoading.observeAsState(false)
@@ -114,16 +176,9 @@ fun AdminAttendanceScreen(
         }
     }
 
-    // Attendance stats calculations (based on filtered list)
-    val presentCount = filteredEmployees.count {
-        todayAttendance[it.userId] == "Present"
-    }
-    val lateCount = filteredEmployees.count {
-        todayAttendance[it.userId] == "Late"
-    }
-    val halfDayCount = filteredEmployees.count {
-        todayAttendance[it.userId] == "Half Day"
-    }
+    val presentCount = filteredEmployees.count { todayAttendance[it.userId] == "Present" }
+    val lateCount = filteredEmployees.count { todayAttendance[it.userId] == "Late" }
+    val halfDayCount = filteredEmployees.count { todayAttendance[it.userId] == "Half Day" }
     val absentCount = filteredEmployees.count {
         val status = todayAttendance[it.userId]
         status == "Absent" || status == null
@@ -153,28 +208,6 @@ fun AdminAttendanceScreen(
             .fillMaxSize()
             .background(Color(0xFFFAF9F6))
     ) {
-        // Decorative background blobs
-        Canvas(modifier = Modifier.fillMaxSize()) {
-            drawCircle(
-                brush = Brush.radialGradient(
-                    colors = listOf(Color(0x20FF6A00), Color(0x00FF6A00)),
-                    center = androidx.compose.ui.geometry.Offset(size.width * 0.9f, size.height * 0.15f),
-                    radius = size.width * 0.7f
-                ),
-                radius = size.width * 0.7f,
-                center = androidx.compose.ui.geometry.Offset(size.width * 0.9f, size.height * 0.15f)
-            )
-            drawCircle(
-                brush = Brush.radialGradient(
-                    colors = listOf(Color(0x158B5CF6), Color(0x008B5CF6)),
-                    center = androidx.compose.ui.geometry.Offset(size.width * 0.1f, size.height * 0.6f),
-                    radius = size.width * 0.6f
-                ),
-                radius = size.width * 0.6f,
-                center = androidx.compose.ui.geometry.Offset(size.width * 0.1f, size.height * 0.6f)
-            )
-        }
-
         Column(modifier = Modifier.fillMaxSize().padding(16.dp)) {
             // Screen Title Row with Date Picker
             Row(
@@ -185,15 +218,13 @@ fun AdminAttendanceScreen(
                 verticalAlignment = Alignment.CenterVertically
             ) {
                 Text(
-                    text = "Attendance Inspection",
-                    fontSize = 22.sp,
+                    text = "Daily Attendance",
+                    fontSize = 20.sp,
                     fontWeight = FontWeight.Bold,
                     fontFamily = NunitoFamily,
                     color = Color(0xFF1E293B),
                     modifier = Modifier.weight(1f)
                 )
-
-                Spacer(modifier = Modifier.width(8.dp))
 
                 // Date Selector Button
                 val sdfDisplay = SimpleDateFormat("dd MMM yyyy", Locale.getDefault())
@@ -235,7 +266,7 @@ fun AdminAttendanceScreen(
                 }
             }
 
-            // ── 4 Glassmorphic Stats Cards Row ──
+            // Stats Cards Row
             Column(
                 modifier = Modifier
                     .fillMaxWidth()
@@ -246,27 +277,16 @@ fun AdminAttendanceScreen(
                     modifier = Modifier.fillMaxWidth(),
                     horizontalArrangement = Arrangement.spacedBy(10.dp)
                 ) {
-                    // Present Card (Green)
                     AttendanceStatCard(
-                        title = "Present",
-                        count = presentCount,
-                        textColor = Color(0xFF10B981),
-                        gradientColors = listOf(Color(0x1A10B981), Color(0x0A10B981)),
-                        borderColor = Color(0x4010B981),
-                        modifier = Modifier.weight(1f),
-                        selected = selectedFilter == "Present",
+                        title = "Present", count = presentCount, textColor = Color(0xFF10B981),
+                        gradientColors = listOf(Color(0x1A10B981), Color(0x0A10B981)), borderColor = Color(0x4010B981),
+                        modifier = Modifier.weight(1f), selected = selectedFilter == "Present",
                         onClick = { selectedFilter = if (selectedFilter == "Present") "All" else "Present" }
                     )
-
-                    // Late Card (Orange)
                     AttendanceStatCard(
-                        title = "Late",
-                        count = lateCount,
-                        textColor = Color(0xFFEA580C),
-                        gradientColors = listOf(Color(0x1AEA580C), Color(0x0AEA580C)),
-                        borderColor = Color(0x40EA580C),
-                        modifier = Modifier.weight(1f),
-                        selected = selectedFilter == "Late",
+                        title = "Late", count = lateCount, textColor = Color(0xFFEA580C),
+                        gradientColors = listOf(Color(0x1AEA580C), Color(0x0AEA580C)), borderColor = Color(0x40EA580C),
+                        modifier = Modifier.weight(1f), selected = selectedFilter == "Late",
                         onClick = { selectedFilter = if (selectedFilter == "Late") "All" else "Late" }
                     )
                 }
@@ -274,27 +294,16 @@ fun AdminAttendanceScreen(
                     modifier = Modifier.fillMaxWidth(),
                     horizontalArrangement = Arrangement.spacedBy(10.dp)
                 ) {
-                    // Half Day Card (Blue)
                     AttendanceStatCard(
-                        title = "Half Day",
-                        count = halfDayCount,
-                        textColor = Color(0xFF0284C7),
-                        gradientColors = listOf(Color(0x1A0284C7), Color(0x0A0284C7)),
-                        borderColor = Color(0x400284C7),
-                        modifier = Modifier.weight(1f),
-                        selected = selectedFilter == "Half Day",
+                        title = "Half Day", count = halfDayCount, textColor = Color(0xFF0284C7),
+                        gradientColors = listOf(Color(0x1A0284C7), Color(0x0A0284C7)), borderColor = Color(0x400284C7),
+                        modifier = Modifier.weight(1f), selected = selectedFilter == "Half Day",
                         onClick = { selectedFilter = if (selectedFilter == "Half Day") "All" else "Half Day" }
                     )
-
-                    // Absent Card (Red)
                     AttendanceStatCard(
-                        title = "Absent",
-                        count = absentCount,
-                        textColor = Color(0xFFEF4444),
-                        gradientColors = listOf(Color(0x1AEF4444), Color(0x0AEF4444)),
-                        borderColor = Color(0x40EF4444),
-                        modifier = Modifier.weight(1f),
-                        selected = selectedFilter == "Absent",
+                        title = "Absent", count = absentCount, textColor = Color(0xFFEF4444),
+                        gradientColors = listOf(Color(0x1AEF4444), Color(0x0AEF4444)), borderColor = Color(0x40EF4444),
+                        modifier = Modifier.weight(1f), selected = selectedFilter == "Absent",
                         onClick = { selectedFilter = if (selectedFilter == "Absent") "All" else "Absent" }
                     )
                 }
@@ -305,7 +314,6 @@ fun AdminAttendanceScreen(
                 value = searchQuery,
                 onValueChange = { searchQuery = it },
                 placeholder = { Text("Search Employee...", fontFamily = NunitoFamily, fontSize = 15.sp) },
-                leadingIcon = { Text("", modifier = Modifier.padding(start = 8.dp)) },
                 modifier = Modifier.fillMaxWidth().padding(bottom = 16.dp),
                 shape = RoundedCornerShape(12.dp),
                 singleLine = true,
@@ -354,6 +362,450 @@ fun AdminAttendanceScreen(
             }
         }
     }
+}
+
+@Composable
+fun MonthlyReportView(viewModel: AdminViewModel) {
+    val reportData by viewModel.monthlyReport.observeAsState(emptyList())
+    val isLoading by viewModel.isMonthlyLoading.observeAsState(false)
+
+    var selectedFilter by remember { mutableStateOf("Absent") } // "Absent" or "HalfDay"
+    var selectedMonth by remember { mutableStateOf("") } // Format "yyyy-MM"
+
+    // Set default month to current month if empty
+    if (selectedMonth.isBlank()) {
+        selectedMonth = SimpleDateFormat("yyyy-MM", Locale.getDefault()).format(Date())
+    }
+
+    LaunchedEffect(selectedMonth) {
+        viewModel.loadMonthlyReport(selectedMonth)
+    }
+
+    // Filtered report data
+    val filteredReport = remember(reportData, selectedFilter) {
+        reportData.filter { emp ->
+            if (selectedFilter == "Absent") emp.absents.isNotEmpty()
+            else emp.halfDays.isNotEmpty()
+        }
+    }
+
+    var selectedEmployeeDetails by remember { mutableStateOf<AdminViewModel.EmployeeMonthlyReport?>(null) }
+
+    Box(
+        modifier = Modifier
+            .fillMaxSize()
+            .background(Color(0xFFFAF9F6))
+    ) {
+        Column(modifier = Modifier.fillMaxSize().padding(16.dp)) {
+            // Month Display / Selector Button
+            val displayMonth = try {
+                val date = SimpleDateFormat("yyyy-MM", Locale.getDefault()).parse(selectedMonth)
+                if (date != null) SimpleDateFormat("MMMM yyyy", Locale.getDefault()).format(date) else selectedMonth
+            } catch (_: Exception) {
+                selectedMonth
+            }
+
+            // Month Picker Row
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(bottom = 16.dp),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Text(
+                    text = "Monthly Overview",
+                    fontSize = 20.sp,
+                    fontWeight = FontWeight.Bold,
+                    fontFamily = NunitoFamily,
+                    color = Color(0xFF1E293B)
+                )
+
+
+                val context = LocalContext.current
+                Box(
+                    modifier = Modifier
+                        .background(Color(0xFFFF6A00).copy(alpha = 0.08f), shape = RoundedCornerShape(8.dp))
+                        .border(1.dp, Color(0xFFFF6A00).copy(alpha = 0.3f), shape = RoundedCornerShape(8.dp))
+                        .clickable {
+                            // Show DatePickerDialog limited to months
+                            val cal = Calendar.getInstance()
+                            DatePickerDialog(
+                                context,
+                                { _, year, month, _ ->
+                                    selectedMonth = String.format(Locale.getDefault(), "%04d-%02d", year, month + 1)
+                                },
+                                cal.get(Calendar.YEAR),
+                                cal.get(Calendar.MONTH),
+                                cal.get(Calendar.DAY_OF_MONTH)
+                            ).show()
+                        }
+                        .padding(horizontal = 12.dp, vertical = 8.dp)
+                ) {
+                    Text(
+                        text = displayMonth,
+                        fontSize = 14.sp,
+                        fontWeight = FontWeight.Bold,
+                        fontFamily = NunitoFamily,
+                        color = Color(0xFFFF6A00)
+                    )
+                }
+            }
+
+            // Report Tab Filters: Absent & Half Day Buttons
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(bottom = 16.dp),
+                horizontalArrangement = Arrangement.spacedBy(12.dp)
+            ) {
+                // Absent Button
+                Button(
+                    onClick = { selectedFilter = "Absent" },
+                    colors = ButtonDefaults.buttonColors(
+                        containerColor = if (selectedFilter == "Absent") Color(0xFFEF4444) else Color.White
+                    ),
+                    modifier = Modifier
+                        .weight(1f)
+                        .border(
+                            width = 1.dp,
+                            color = if (selectedFilter == "Absent") Color.Transparent else Color(0xFFEF4444).copy(alpha = 0.3f),
+                            shape = RoundedCornerShape(12.dp)
+                        ),
+                    shape = RoundedCornerShape(12.dp),
+                    elevation = ButtonDefaults.buttonElevation(defaultElevation = 2.dp)
+                ) {
+                    Icon(
+                        imageVector = Icons.Default.Cancel,
+                        contentDescription = "Absent",
+                        tint = if (selectedFilter == "Absent") Color.White else Color(0xFFEF4444),
+                        modifier = Modifier.size(18.dp)
+                    )
+                    Spacer(modifier = Modifier.width(6.dp))
+                    Text(
+                        text = "Absent View",
+                        fontFamily = NunitoFamily,
+                        fontWeight = FontWeight.Bold,
+                        color = if (selectedFilter == "Absent") Color.White else Color(0xFF1E293B)
+                    )
+                }
+
+                // Half Day Button
+                Button(
+                    onClick = { selectedFilter = "HalfDay" },
+                    colors = ButtonDefaults.buttonColors(
+                        containerColor = if (selectedFilter == "HalfDay") Color(0xFF0284C7) else Color.White
+                    ),
+                    modifier = Modifier
+                        .weight(1f)
+                        .border(
+                            width = 1.dp,
+                            color = if (selectedFilter == "HalfDay") Color.Transparent else Color(0xFF0284C7).copy(alpha = 0.3f),
+                            shape = RoundedCornerShape(12.dp)
+                        ),
+                    shape = RoundedCornerShape(12.dp),
+                    elevation = ButtonDefaults.buttonElevation(defaultElevation = 2.dp)
+                ) {
+                    Icon(
+                        imageVector = Icons.Default.DateRange,
+                        contentDescription = "Half Day",
+                        tint = if (selectedFilter == "HalfDay") Color.White else Color(0xFF0284C7),
+                        modifier = Modifier.size(18.dp)
+                    )
+                    Spacer(modifier = Modifier.width(6.dp))
+                    Text(
+                        text = "Half Day View",
+                        fontFamily = NunitoFamily,
+                        fontWeight = FontWeight.Bold,
+                        color = if (selectedFilter == "HalfDay") Color.White else Color(0xFF1E293B)
+                    )
+                }
+            }
+
+            // Employee List Cards matching filters
+            if (filteredReport.isEmpty() && !isLoading) {
+                Box(
+                    modifier = Modifier
+                        .weight(1f)
+                        .fillMaxWidth(),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Text(
+                        text = "No employee logs found for $displayMonth.",
+                        color = Color.Gray,
+                        fontSize = 15.sp,
+                        fontFamily = NunitoFamily
+                    )
+                }
+            } else {
+                LazyColumn(
+                    modifier = Modifier.weight(1f),
+                    verticalArrangement = Arrangement.spacedBy(10.dp)
+                ) {
+                    items(filteredReport, key = { it.uid }) { emp ->
+                        val count = if (selectedFilter == "Absent") emp.absents.size else emp.halfDays.size
+                        val text = if (selectedFilter == "Absent") "$count Absents" else "$count Half Days"
+                        val themeColor = if (selectedFilter == "Absent") Color(0xFFEF4444) else Color(0xFF0284C7)
+
+                        Box(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .attendanceGlassyCard(isAbsent = selectedFilter == "Absent") {
+                                    selectedEmployeeDetails = emp
+                                }
+                                .padding(14.dp)
+                        ) {
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                // Avatar Circle
+                                Box(
+                                    modifier = Modifier
+                                        .size(44.dp)
+                                        .clip(CircleShape)
+                                        .background(Brush.verticalGradient(listOf(themeColor, themeColor.copy(alpha = 0.7f)))),
+                                    contentAlignment = Alignment.Center
+                                ) {
+                                    Text(
+                                        text = emp.employeeName.firstOrNull()?.uppercaseChar()?.toString() ?: "?",
+                                        color = Color.White,
+                                        fontSize = 17.sp,
+                                        fontWeight = FontWeight.Bold,
+                                        fontFamily = NunitoFamily
+                                    )
+                                }
+
+                                Spacer(modifier = Modifier.width(14.dp))
+
+                                // Employee name & details
+                                Column(modifier = Modifier.weight(1f)) {
+                                    Text(
+                                        text = emp.employeeName,
+                                        fontSize = 17.sp,
+                                        fontFamily = NunitoFamily,
+                                        fontWeight = FontWeight.Bold,
+                                        color = Color(0xFF1E293B)
+                                    )
+                                    Text(
+                                        text = emp.employeeEmail,
+                                        fontSize = 12.sp,
+                                        fontFamily = NunitoFamily,
+                                        color = Color(0xFF64748B)
+                                    )
+                                }
+
+                                // Status Badge displaying count
+                                Box(
+                                    modifier = Modifier
+                                        .background(themeColor.copy(alpha = 0.12f), shape = RoundedCornerShape(8.dp))
+                                        .padding(horizontal = 10.dp, vertical = 4.dp)
+                                ) {
+                                    Text(
+                                        text = text,
+                                        fontSize = 13.sp,
+                                        fontWeight = FontWeight.Bold,
+                                        fontFamily = NunitoFamily,
+                                        color = themeColor
+                                    )
+                                }
+
+                                Spacer(modifier = Modifier.width(10.dp))
+
+                                Text(
+                                    text = "›",
+                                    fontSize = 26.sp,
+                                    color = Color(0xFF94A3B8),
+                                    modifier = Modifier.padding(end = 4.dp)
+                                )
+                            }
+                        }
+                    }
+                }
+            }
+        }
+
+        // Details Bottom Sheet / Dialog
+        selectedEmployeeDetails?.let { emp ->
+            MonthlyDetailDialog(
+                emp = emp,
+                filter = selectedFilter,
+                onDismiss = { selectedEmployeeDetails = null }
+            )
+        }
+
+        if (isLoading) {
+            Box(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .background(Color(0x33000000)),
+                contentAlignment = Alignment.Center
+            ) {
+                CircularProgressIndicator(color = Color(0xFFFF6A00))
+            }
+        }
+    }
+}
+
+@Composable
+fun MonthlyDetailDialog(
+    emp: AdminViewModel.EmployeeMonthlyReport,
+    filter: String,
+    onDismiss: () -> Unit
+) {
+    val list = if (filter == "Absent") emp.absents else emp.halfDays
+    val title = if (filter == "Absent") "Absent Records" else "Half Day Records"
+    val themeColor = if (filter == "Absent") Color(0xFFEF4444) else Color(0xFF0284C7)
+
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = {
+            Column {
+                Text(
+                    text = emp.employeeName,
+                    fontSize = 20.sp,
+                    fontWeight = FontWeight.Bold,
+                    fontFamily = NunitoFamily,
+                    color = Color(0xFF1E293B)
+                )
+                Text(
+                    text = title,
+                    fontSize = 14.sp,
+                    fontWeight = FontWeight.SemiBold,
+                    fontFamily = NunitoFamily,
+                    color = themeColor,
+                    modifier = Modifier.padding(top = 2.dp)
+                )
+            }
+        },
+        text = {
+            Box(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .heightIn(max = 400.dp)
+            ) {
+                LazyColumn(
+                    verticalArrangement = Arrangement.spacedBy(8.dp),
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    items(list) { record ->
+                        Card(
+                            modifier = Modifier.fillMaxWidth(),
+                            shape = RoundedCornerShape(12.dp),
+                            colors = CardDefaults.cardColors(containerColor = Color(0xFFF8FAFC)),
+                            border = BorderStroke(1.dp, Color(0xFFE2E8F0))
+                        ) {
+                            Column(modifier = Modifier.padding(12.dp)) {
+                                // Date Header
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    horizontalArrangement = Arrangement.SpaceBetween,
+                                    verticalAlignment = Alignment.CenterVertically
+                                ) {
+                                    Text(
+                                        text = record.date,
+                                        fontSize = 15.sp,
+                                        fontWeight = FontWeight.Bold,
+                                        fontFamily = NunitoFamily,
+                                        color = Color(0xFF1E293B)
+                                    )
+
+                                    // Display Leave vs Direct status
+                                    if (filter == "Absent") {
+                                        val badgeBg = if (record.leaveApproved) Color(0xFFD1FAE5) else Color(0xFFFEE2E2)
+                                        val badgeText = if (record.leaveApproved) Color(0xFF10B981) else Color(0xFFEF4444)
+                                        val statusText = if (record.leaveApproved) "Approved Leave (${record.leaveType})" else "Direct Absent"
+                                        
+                                        Box(
+                                            modifier = Modifier
+                                                .background(badgeBg, shape = RoundedCornerShape(6.dp))
+                                                .padding(horizontal = 8.dp, vertical = 2.dp)
+                                        ) {
+                                            Text(
+                                                text = statusText,
+                                                fontSize = 11.sp,
+                                                fontWeight = FontWeight.Bold,
+                                                fontFamily = NunitoFamily,
+                                                color = badgeText
+                                            )
+                                        }
+                                    } else {
+                                        // Half Day indicators
+                                        Box(
+                                            modifier = Modifier
+                                                .background(Color(0xFFE0F2FE), shape = RoundedCornerShape(6.dp))
+                                                .padding(horizontal = 8.dp, vertical = 2.dp)
+                                        ) {
+                                            Text(
+                                                text = "Half Day",
+                                                fontSize = 11.sp,
+                                                fontWeight = FontWeight.Bold,
+                                                fontFamily = NunitoFamily,
+                                                color = Color(0xFF0284C7)
+                                            )
+                                        }
+                                    }
+                                }
+
+                                Spacer(modifier = Modifier.height(6.dp))
+
+                                // Log timings — Selfie attendance based
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    horizontalArrangement = Arrangement.spacedBy(16.dp)
+                                ) {
+                                    Column {
+                                        Text("Punch-In", fontSize = 11.sp, color = Color(0xFF94A3B8), fontFamily = NunitoFamily)
+                                        Text(record.punchIn.ifBlank { "—" }, fontSize = 13.sp, fontWeight = FontWeight.Bold, color = Color(0xFF334155), fontFamily = NunitoFamily)
+                                    }
+                                    Column {
+                                        Text("Punch-Out", fontSize = 11.sp, color = Color(0xFF94A3B8), fontFamily = NunitoFamily)
+                                        Text(record.punchOut.ifBlank { "—" }, fontSize = 13.sp, fontWeight = FontWeight.Bold, color = Color(0xFF334155), fontFamily = NunitoFamily)
+                                    }
+                                    Column {
+                                        Text("Selfie", fontSize = 11.sp, color = Color(0xFF94A3B8), fontFamily = NunitoFamily)
+                                        val hasSelfie = record.documentUrl.isNotBlank()
+                                        Box(
+                                            modifier = Modifier
+                                                .background(
+                                                    if (hasSelfie) Color(0xFFD1FAE5) else Color(0xFFFEE2E2),
+                                                    shape = RoundedCornerShape(6.dp)
+                                                )
+                                                .padding(horizontal = 6.dp, vertical = 2.dp)
+                                        ) {
+                                            Text(
+                                                text = if (hasSelfie) "✅ Taken" else "❌ Missing",
+                                                fontSize = 11.sp,
+                                                fontWeight = FontWeight.Bold,
+                                                color = if (hasSelfie) Color(0xFF10B981) else Color(0xFFEF4444),
+                                                fontFamily = NunitoFamily
+                                            )
+                                        }
+                                    }
+                                }
+
+                                if (record.lateReason.isNotBlank()) {
+                                    Spacer(modifier = Modifier.height(6.dp))
+                                    Text(
+                                        text = "Late Reason: ${record.lateReason}",
+                                        fontSize = 12.sp,
+                                        fontFamily = NunitoFamily,
+                                        color = Color(0xFFEA580C),
+                                        fontWeight = FontWeight.SemiBold
+                                    )
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        },
+        confirmButton = {
+            TextButton(onClick = onDismiss) {
+                Text("Close", color = Color(0xFFFF6A00), fontFamily = NunitoFamily, fontWeight = FontWeight.Bold)
+            }
+        },
+        shape = RoundedCornerShape(16.dp)
+    )
 }
 
 @Composable

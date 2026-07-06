@@ -187,6 +187,27 @@ service cloud.firestore {
         || (isAuthenticated() && resource.data.userId == request.auth.uid);
     }
 
+    // ── 14. Work Status Logs — employee status transitions ────────────────
+    // Written by the employee themselves when going active/inactive.
+    // Admin/HR can read all for the notifications center.
+    match /work_status_logs/{logId} {
+      allow read: if isAdmin() || isHR();
+      allow create: if isAuthenticated()
+        && request.resource.data.employeeUid == request.auth.uid;
+      allow update, delete: if false; // Logs are immutable
+    }
+
+    // ── 15. Inactive Daily Logs — per-employee per-day inactive totals ─────
+    // Document ID format: {uid}_{yyyy-MM-dd}
+    // Written by employee when going active (accumulated total for that day).
+    // Admin/HR can read all for the history view.
+    match /inactive_daily_logs/{logId} {
+      allow read: if isAdmin() || isHR();
+      allow create, update: if isAuthenticated()
+        && request.resource.data.uid == request.auth.uid;
+      allow delete: if false; // History records are permanent
+    }
+
     // ── Default Deny ──────────────────────────────────────────────────────
     match /{document=**} {
       allow read, write: if false;

@@ -59,11 +59,17 @@ fun AdminDashboardScreen(
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
 
+    var showNotificationsDialog by remember { mutableStateOf(false) }
+    if (showNotificationsDialog) {
+        NotificationsDialog(onDismiss = { showNotificationsDialog = false })
+    }
+
     val employees by viewModel.employees.observeAsState(emptyList())
     val todayAttendance by viewModel.todayAttendance.observeAsState(emptyMap())
     val leaveRequests by FirestoreSource.leaveRequestsFlow().collectAsState(initial = emptyList())
     val tlList by viewModel.tlList.observeAsState(emptyList())
     val todayStats by viewModel.todayStats.observeAsState(emptyMap())
+    val employeeStatuses by FirestoreSource.observeAllEmployeeStatuses().collectAsState(initial = emptyList())
 
     val totalEmployees = employees.size
     val presentCount = employees.count {
@@ -103,11 +109,7 @@ fun AdminDashboardScreen(
     var showManageTls by remember { mutableStateOf(false) }
     var showBroadcastDialog by remember { mutableStateOf(false) }
 
-    val bgGradient = remember {
-        Brush.verticalGradient(
-            colors = listOf(Color(0xFFF8FAFC), Color(0xFFEDF2F7))
-        )
-    }
+    val bgSecondaryColor = Color(0xFFF2F2F7)
 
     val hour = Calendar.getInstance().get(Calendar.HOUR_OF_DAY)
     val greeting = when {
@@ -120,7 +122,7 @@ fun AdminDashboardScreen(
     Box(
         modifier = Modifier
             .fillMaxSize()
-            .background(bgGradient)
+            .background(bgSecondaryColor)
     ) {
         LazyColumn(
             modifier = Modifier
@@ -148,14 +150,25 @@ fun AdminDashboardScreen(
                             color = Color(0xFF64748B)
                         )
                     }
-                    IconButton(
-                        onClick = { viewModel.loadAllEmployeeData() },
-                        modifier = Modifier
-                            .clip(CircleShape)
-                            .background(Color.White)
-                            .border(1.dp, Color(0xFFE2E8F0), CircleShape)
-                    ) {
-                        Icon(Icons.Default.Refresh, contentDescription = "Refresh", tint = Color(0xFFFF6A00))
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        IconButton(
+                            onClick = { showNotificationsDialog = true },
+                            modifier = Modifier
+                                .clip(CircleShape)
+                                .background(Color.White)
+                                .border(1.dp, Color(0xFFE2E8F0), CircleShape)
+                        ) {
+                            Icon(Icons.Default.Notifications, contentDescription = "Notifications", tint = Color(0xFFFF6A00))
+                        }
+                        IconButton(
+                            onClick = { viewModel.loadAllEmployeeData() },
+                            modifier = Modifier
+                                .clip(CircleShape)
+                                .background(Color.White)
+                                .border(1.dp, Color(0xFFE2E8F0), CircleShape)
+                        ) {
+                            Icon(Icons.Default.Refresh, contentDescription = "Refresh", tint = Color(0xFF475569))
+                        }
                     }
                 }
             }
@@ -191,6 +204,7 @@ fun AdminDashboardScreen(
                     TopPerformersCard(topPerformers)
                 }
             }
+
 
             // Pending leaves
             item {
@@ -1107,6 +1121,480 @@ fun BroadcastDialog(
                             CircularProgressIndicator(color = Color.White, modifier = Modifier.size(16.dp), strokeWidth = 2.dp)
                         } else {
                             Text(text = "Broadcast")
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+// ── Team Active/Inactive Status Card ─────────────────────────────────────────
+@Composable
+fun TeamStatusCard(statusList: List<Map<String, Any?>>) {
+    if (statusList.isEmpty()) return
+
+    val now   = System.currentTimeMillis()
+    val scope = rememberCoroutineScope()
+    var showHistory by remember { mutableStateOf(false) }
+    var historyLogs by remember { mutableStateOf<List<Map<String, Any>>>(emptyList()) }
+    var historyLoading by remember { mutableStateOf(false) }
+
+    // Per-employee detail dialog
+    var selectedEmployee by remember { mutableStateOf<Map<String, Any?>?>(null) }
+    var empHistoryLogs by remember { mutableStateOf<List<Map<String, Any>>>(emptyList()) }
+    var empHistoryLoading by remember { mutableStateOf(false) }
+
+    if (showHistory) {
+        InactiveHistoryDialog(
+            logs       = historyLogs,
+            isLoading  = historyLoading,
+            onDismiss  = { showHistory = false }
+        )
+    }
+
+    // Per-employee inactive detail dialog
+    selectedEmployee?.let { emp ->
+        val empName   = (emp["name"] as? String) ?: "Employee"
+        val empReason = (emp["statusReason"] as? String) ?: "No reason provided"
+        val sinceMs   = (emp["statusChangedAtMs"] as? Number)?.toLong() ?: 0L
+        val currentMins = if (sinceMs > 0L) ((now - sinceMs) / 60_000).toInt() else 0
+
+        val storedTotalMs = (emp["totalInactiveMsToday"] as? Number)?.toLong() ?: 0L
+        val storedDate    = (emp["inactiveMsDate"] as? String) ?: ""
+        val todayKey      = java.text.SimpleDateFormat("yyyy-MM-dd", java.util.Locale.getDefault()).format(java.util.Date(now))
+        val prevTotalMs   = if (storedDate == todayKey) storedTotalMs else 0L
+        val currentSessionMs = if (sinceMs > 0L) now - sinceMs else 0L
+        val totalMins     = ((prevTotalMs + currentSessionMs) / 60_000).toInt()
+
+        AlertDialog(
+            onDismissRequest = { selectedEmployee = null; empHistoryLogs = emptyList() },
+            title = {
+                Column {
+                    Text("🔴 $empName", fontWeight = FontWeight.Bold, fontSize = 17.sp)
+                    Text("Inactive Status Detail", fontSize = 12.sp, color = Color(0xFF64748B))
+                }
+            },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                    // Current session info
+                    Card(
+                        colors = CardDefaults.cardColors(containerColor = Color(0xFFFEF2F2)),
+                        shape = RoundedCornerShape(12.dp)
+                    ) {
+                        Column(modifier = Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                            Row {
+                                Text("📌 Reason: ", fontWeight = FontWeight.SemiBold, fontSize = 13.sp)
+                                Text(empReason, fontSize = 13.sp, color = Color(0xFF374151))
+                            }
+                            Row {
+                                Text("⏱ This session: ", fontWeight = FontWeight.SemiBold, fontSize = 13.sp)
+                                Text(if (currentMins > 0) "${currentMins}m" else "Just now", fontSize = 13.sp, color = Color(0xFFDC2626))
+                            }
+                            if (totalMins > currentMins) {
+                                Row {
+                                    Text("📊 Total today: ", fontWeight = FontWeight.SemiBold, fontSize = 13.sp)
+                                    Text("${totalMins}m", fontSize = 13.sp, color = Color(0xFF7C3AED))
+                                }
+                            }
+                        }
+                    }
+
+                    // Historical logs
+                    if (empHistoryLoading) {
+                        Box(modifier = Modifier.fillMaxWidth(), contentAlignment = Alignment.Center) {
+                            CircularProgressIndicator(modifier = Modifier.size(24.dp), color = Color(0xFFFF6A00))
+                        }
+                    } else if (empHistoryLogs.isNotEmpty()) {
+                        Text("📅 Last 7 days history:", fontWeight = FontWeight.SemiBold, fontSize = 13.sp)
+                        empHistoryLogs.forEach { log ->
+                            val logDate   = (log["date"] as? String) ?: ""
+                            val logTotal  = ((log["totalMs"] as? Number)?.toLong() ?: 0L) / 60_000
+                            val logReason = (log["reason"] as? String) ?: ""
+                            // Format date nicely: 2026-07-05 → 05 Jul
+                            val displayDate = try {
+                                val parts = logDate.split("-")
+                                if (parts.size == 3) "${parts[2]} ${listOf("","Jan","Feb","Mar","Apr","May","Jun","Jul","Aug","Sep","Oct","Nov","Dec")[parts[1].toInt()]}"
+                                else logDate
+                            } catch (e: Exception) { logDate }
+
+                            Card(colors = CardDefaults.cardColors(containerColor = Color(0xFFF8FAFC)), shape = RoundedCornerShape(10.dp)) {
+                                Row(
+                                    modifier = Modifier.padding(10.dp).fillMaxWidth(),
+                                    verticalAlignment = Alignment.CenterVertically
+                                ) {
+                                    Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                                        Text(displayDate, fontWeight = FontWeight.Bold, fontSize = 13.sp, color = Color(0xFF1E293B))
+                                        if (logReason.isNotBlank()) {
+                                            Text("📌 $logReason", fontSize = 11.sp, color = Color(0xFF64748B))
+                                        }
+                                    }
+                                    Text(
+                                        "${logTotal}m",
+                                        fontWeight = FontWeight.Bold,
+                                        fontSize = 14.sp,
+                                        color = Color(0xFFDC2626)
+                                    )
+                                }
+                            }
+                        }
+                    } else {
+                        Text(
+                            "No inactive history in last 7 days ✅",
+                            fontSize = 13.sp,
+                            color = Color(0xFF16A34A),
+                            textAlign = androidx.compose.ui.text.style.TextAlign.Center,
+                            modifier = Modifier.fillMaxWidth()
+                        )
+                    }
+                }
+            },
+            confirmButton = {
+                TextButton(onClick = { selectedEmployee = null; empHistoryLogs = emptyList() }) {
+                    Text("Close")
+                }
+            },
+            containerColor = Color.White,
+            shape = RoundedCornerShape(16.dp)
+        )
+    }
+
+    val inactive = statusList.filter { (it["workStatus"] as? String) == "inactive" }
+        .sortedBy { (it["statusChangedAtMs"] as? Number)?.toLong() ?: 0L } // longest first
+
+    val active = statusList.filter { (it["workStatus"] as? String) != "inactive" }
+        .sortedBy { (it["name"] as? String) ?: "" }
+
+    Card(
+        modifier = Modifier.fillMaxWidth(),
+        shape = RoundedCornerShape(16.dp),
+        colors = CardDefaults.cardColors(containerColor = Color.White),
+        elevation = CardDefaults.cardElevation(defaultElevation = 2.dp)
+    ) {
+        Column(modifier = Modifier.padding(16.dp)) {
+
+            // Header
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Icon(
+                        imageVector = Icons.Default.People,
+                        contentDescription = null,
+                        tint = Color(0xFF3B82F6),
+                        modifier = Modifier.size(20.dp)
+                    )
+                    Spacer(Modifier.width(8.dp))
+                    Text(
+                        "Team Status",
+                        fontWeight = FontWeight.Bold,
+                        fontSize = 16.sp,
+                        color = Color(0xFF1E293B)
+                    )
+                }
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
+                    // History button
+                    Box(
+                        modifier = Modifier
+                            .clip(RoundedCornerShape(20.dp))
+                            .background(Color(0xFFF1F5F9))
+                            .clickable {
+                                showHistory = true
+                                historyLoading = true
+                                scope.launch {
+                                    historyLogs    = FirestoreSource.getInactiveDailyLogs(7)
+                                    historyLoading = false
+                                }
+                            }
+                            .padding(horizontal = 10.dp, vertical = 4.dp)
+                    ) {
+                        Text("📅 History", fontSize = 11.sp, fontWeight = FontWeight.SemiBold, color = Color(0xFF475569))
+                    }
+                    // Live badge
+                    Box(
+                        modifier = Modifier
+                            .clip(RoundedCornerShape(20.dp))
+                            .background(Color(0xFFDCFCE7))
+                            .padding(horizontal = 10.dp, vertical = 3.dp)
+                    ) {
+                        Text("● LIVE", fontSize = 11.sp, fontWeight = FontWeight.Bold, color = Color(0xFF16A34A))
+                    }
+                }
+            }
+
+            Spacer(Modifier.height(12.dp))
+
+            // Inactive employees section
+            if (inactive.isNotEmpty()) {
+                Text(
+                    "🔴 Inactive (${inactive.size})",
+                    fontSize = 13.sp,
+                    fontWeight = FontWeight.SemiBold,
+                    color = Color(0xFFDC2626)
+                )
+                Spacer(Modifier.height(6.dp))
+                inactive.forEach { emp ->
+                    val name        = (emp["name"] as? String) ?: "Unknown"
+                    val reason      = (emp["statusReason"] as? String) ?: ""
+                    val sinceMs     = (emp["statusChangedAtMs"] as? Number)?.toLong() ?: 0L
+                    val currentMins = if (sinceMs > 0L) ((now - sinceMs) / 60_000).toInt() else 0
+
+                    // Total accumulated inactive today (previous sessions + current session)
+                    val storedTotalMs  = (emp["totalInactiveMsToday"] as? Number)?.toLong() ?: 0L
+                    val storedDate     = (emp["inactiveMsDate"] as? String) ?: ""
+                    val todayKey       = java.text.SimpleDateFormat("yyyy-MM-dd", java.util.Locale.getDefault()).format(java.util.Date(now))
+                    val prevTotalMs    = if (storedDate == todayKey) storedTotalMs else 0L
+                    val currentSessionMs = if (sinceMs > 0L) now - sinceMs else 0L
+                    val totalMins      = ((prevTotalMs + currentSessionMs) / 60_000).toInt()
+
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(vertical = 5.dp)
+                            .clip(RoundedCornerShape(10.dp))
+                            .background(Color(0xFFFEF2F2))
+                            .clickable {
+                                // Open employee detail dialog with history (UID-based)
+                                val empUid = (emp["uid"] as? String) ?: ""
+                                selectedEmployee = emp
+                                empHistoryLoading = true
+                                scope.launch {
+                                    empHistoryLogs    = if (empUid.isNotBlank())
+                                        FirestoreSource.getInactiveDailyLogsByUid(empUid, 7)
+                                    else
+                                        FirestoreSource.getInactiveDailyLogs(7)
+                                    empHistoryLoading = false
+                                }
+                            }
+                            .padding(horizontal = 12.dp, vertical = 8.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Box(
+                            modifier = Modifier
+                                .size(10.dp)
+                                .clip(CircleShape)
+                                .background(Color(0xFFEF4444))
+                        )
+                        Spacer(Modifier.width(10.dp))
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(
+                                name,
+                                fontWeight = FontWeight.SemiBold,
+                                fontSize = 14.sp,
+                                color = Color(0xFF1E293B)
+                            )
+                            if (reason.isNotBlank()) {
+                                Text(
+                                    reason,
+                                    fontSize = 12.sp,
+                                    color = Color(0xFF64748B)
+                                )
+                            }
+                        }
+                        Column(horizontalAlignment = Alignment.End) {
+                            Text(
+                                if (currentMins > 0) "${currentMins}m now" else "Just now",
+                                fontSize = 12.sp,
+                                fontWeight = FontWeight.Medium,
+                                color = Color(0xFFDC2626)
+                            )
+                            if (totalMins > currentMins) {
+                                Text(
+                                    "${totalMins}m today",
+                                    fontSize = 11.sp,
+                                    color = Color(0xFF94A3B8)
+                                )
+                            }
+                        }
+                    }
+                }
+                Spacer(Modifier.height(10.dp))
+            }
+
+            // Active count — just a summary line, no long list
+            if (active.isNotEmpty()) {
+                Spacer(Modifier.height(4.dp))
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clip(RoundedCornerShape(8.dp))
+                        .background(Color(0xFFF0FDF4))
+                        .padding(horizontal = 12.dp, vertical = 8.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.SpaceBetween
+                ) {
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Box(
+                            modifier = Modifier
+                                .size(10.dp)
+                                .clip(CircleShape)
+                                .background(Color(0xFF22C55E))
+                        )
+                        Spacer(Modifier.width(8.dp))
+                        Text(
+                            "Active Employees",
+                            fontSize = 13.sp,
+                            fontWeight = FontWeight.Medium,
+                            color = Color(0xFF166534)
+                        )
+                    }
+                    Text(
+                        "${active.size}",
+                        fontSize = 14.sp,
+                        fontWeight = FontWeight.Bold,
+                        color = Color(0xFF16A34A)
+                    )
+                }
+            }
+        }
+    }
+}
+
+// ── Inactive History Dialog ───────────────────────────────────────────────────
+@Composable
+fun InactiveHistoryDialog(
+    logs: List<Map<String, Any>>,
+    isLoading: Boolean,
+    onDismiss: () -> Unit
+) {
+    val sdfIn  = remember { java.text.SimpleDateFormat("yyyy-MM-dd", java.util.Locale.getDefault()) }
+    val sdfOut = remember { java.text.SimpleDateFormat("EEE, dd MMM yyyy", java.util.Locale.getDefault()) }
+
+    fun formatMs(ms: Long): String {
+        val totalMin = (ms / 60_000).toInt()
+        val h = totalMin / 60
+        val m = totalMin % 60
+        return when {
+            h > 0 && m > 0 -> "${h}h ${m}m"
+            h > 0           -> "${h}h"
+            else            -> "${m}m"
+        }
+    }
+
+    // Group by date
+    val grouped = logs.groupBy { it["date"] as? String ?: "" }
+        .toSortedMap(reverseOrder())
+
+    Dialog(onDismissRequest = onDismiss) {
+        Card(
+            shape = RoundedCornerShape(20.dp),
+            colors = CardDefaults.cardColors(containerColor = Color.White),
+            modifier = Modifier
+                .fillMaxWidth()
+                .heightIn(max = 560.dp)
+        ) {
+            Column {
+                // Header
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .background(Color(0xFF1E293B))
+                        .padding(horizontal = 20.dp, vertical = 14.dp),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Text(
+                        "📅 Inactive History (7 days)",
+                        fontWeight = FontWeight.Bold,
+                        fontSize = 15.sp,
+                        color = Color.White
+                    )
+                    IconButton(onClick = onDismiss, modifier = Modifier.size(24.dp)) {
+                        Icon(Icons.Default.Close, contentDescription = "Close", tint = Color.White, modifier = Modifier.size(18.dp))
+                    }
+                }
+
+                if (isLoading) {
+                    Box(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(40.dp),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                            CircularProgressIndicator(color = Color(0xFF3B82F6))
+                            Spacer(Modifier.height(12.dp))
+                            Text("Loading history...", fontSize = 13.sp, color = Color(0xFF64748B))
+                        }
+                    }
+                } else if (grouped.isEmpty()) {
+                    Box(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(40.dp),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Text(
+                            "No inactive records found\nfor the last 7 days.",
+                            fontSize = 14.sp,
+                            color = Color(0xFF94A3B8),
+                            textAlign = TextAlign.Center
+                        )
+                    }
+                } else {
+                    androidx.compose.foundation.lazy.LazyColumn(
+                        modifier = Modifier.padding(horizontal = 16.dp, vertical = 12.dp),
+                        verticalArrangement = Arrangement.spacedBy(12.dp)
+                    ) {
+                        grouped.forEach { (dateKey, entries) ->
+                            item {
+                                // Date header
+                                val displayDate = try {
+                                    sdfOut.format(sdfIn.parse(dateKey)!!)
+                                } catch (e: Exception) { dateKey }
+
+                                Text(
+                                    displayDate,
+                                    fontWeight = FontWeight.Bold,
+                                    fontSize = 13.sp,
+                                    color = Color(0xFF1E293B),
+                                    modifier = Modifier.padding(bottom = 4.dp)
+                                )
+
+                                // Employees for this date — sorted by totalMs desc
+                                val sorted = entries.sortedByDescending { (it["totalMs"] as? Number)?.toLong() ?: 0L }
+                                Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                                    sorted.forEach { entry ->
+                                        val name    = entry["name"] as? String ?: "Unknown"
+                                        val totalMs = (entry["totalMs"] as? Number)?.toLong() ?: 0L
+                                        Row(
+                                            modifier = Modifier
+                                                .fillMaxWidth()
+                                                .clip(RoundedCornerShape(8.dp))
+                                                .background(Color(0xFFFEF2F2))
+                                                .padding(horizontal = 12.dp, vertical = 8.dp),
+                                            horizontalArrangement = Arrangement.SpaceBetween,
+                                            verticalAlignment = Alignment.CenterVertically
+                                        ) {
+                                            Row(verticalAlignment = Alignment.CenterVertically) {
+                                                Box(
+                                                    modifier = Modifier
+                                                        .size(8.dp)
+                                                        .clip(CircleShape)
+                                                        .background(Color(0xFFEF4444))
+                                                )
+                                                Spacer(Modifier.width(8.dp))
+                                                Text(
+                                                    name,
+                                                    fontSize = 14.sp,
+                                                    fontWeight = FontWeight.Medium,
+                                                    color = Color(0xFF1E293B)
+                                                )
+                                            }
+                                            Text(
+                                                formatMs(totalMs),
+                                                fontSize = 14.sp,
+                                                fontWeight = FontWeight.Bold,
+                                                color = Color(0xFFDC2626)
+                                            )
+                                        }
+                                    }
+                                }
+                                Spacer(Modifier.height(4.dp))
+                                HorizontalDivider(color = Color(0xFFE2E8F0))
+                            }
                         }
                     }
                 }

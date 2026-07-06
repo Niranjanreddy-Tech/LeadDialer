@@ -1,6 +1,6 @@
 <?xml version="1.0" encoding="utf-8"?>
-    <!-- 3D Style Call Item -->
-    <FrameLayout xmlns:android="http://schemas.android.com/apk/res/android"
+    <!-- Flutter-style white call item card -->
+    <androidx.cardview.widget.CardView xmlns:android="http://schemas.android.com/apk/res/android"
         xmlns:app="http://schemas.android.com/apk/res-auto"
         android:layout_width="match_parent"
         android:layout_height="wrap_content"
@@ -8,8 +8,9 @@
         android:layout_marginBottom="6dp"
         android:layout_marginStart="4dp"
         android:layout_marginEnd="4dp"
-        android:background="@drawable/bg_call_item_3d"
-        android:elevation="6dp">
+        app:cardCornerRadius="14dp"
+        app:cardElevation="2dp"
+        app:cardBackgroundColor="#FFFFFF">
 
         <LinearLayout
             android:layout_width="match_parent"
@@ -108,4 +109,4 @@
             </LinearLayout>
 
         </LinearLayout>
-    </FrameLayout>
+    </androidx.cardview.widget.CardView>

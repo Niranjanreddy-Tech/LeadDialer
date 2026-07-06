@@ -3,7 +3,7 @@
     xmlns:app="http://schemas.android.com/apk/res-auto"
     android:layout_width="match_parent"
     android:layout_height="match_parent"
-    android:background="@drawable/bg_milky_white"
+    android:background="#F2F2F7"
     android:overScrollMode="never"
     android:clipToPadding="false"
     android:fitsSystemWindows="true">
@@ -15,43 +15,54 @@
         android:paddingBottom="32dp">
 
         <!-- Header -->
-        <LinearLayout
+        <RelativeLayout
             android:layout_width="match_parent"
-            android:layout_height="wrap_content"
-            android:orientation="vertical"
-            android:padding="32dp"
-            android:background="@drawable/bg_neu_surface">
+            android:layout_height="64dp"
+            android:paddingStart="24dp"
+            android:paddingEnd="24dp">
 
             <TextView
                 android:layout_width="wrap_content"
                 android:layout_height="wrap_content"
-                android:text="Daily Attendance"
-                android:textColor="#2A2A35"
-                android:textSize="26sp"
-                android:textStyle="bold" />
+                android:layout_alignParentStart="true"
+                android:layout_centerVertical="true"
+                android:text="Attendance"
+                android:textColor="#1C1C1E"
+                android:textSize="20sp"
+                android:textStyle="bold"
+                android:fontFamily="@font/poppins_bold" />
 
             <TextView
+                android:id="@+id/btnViewHistory"
                 android:layout_width="wrap_content"
                 android:layout_height="wrap_content"
-                android:text="Verify your location and presence"
-                android:textColor="#7A8B99"
+                android:layout_alignParentEnd="true"
+                android:layout_centerVertical="true"
+                android:text="History"
+                android:textColor="#FF7A00"
                 android:textSize="14sp"
-                android:layout_marginTop="4dp" />
-        </LinearLayout>
+                android:textStyle="bold"
+                android:fontFamily="@font/poppins_bold"
+                android:padding="8dp"
+                android:clickable="true"
+                android:focusable="true"
+                android:background="?attr/selectableItemBackgroundBorderless"/>
+        </RelativeLayout>
 
         <!-- Selfie Card -->
         <androidx.cardview.widget.CardView
-    style="@style/IPhoneCardView"
+            android:id="@+id/cardSelfie"
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
             android:layout_marginStart="24dp"
             android:layout_marginEnd="24dp"
-            android:layout_marginTop="24dp"
-
-
-            app:cardBackgroundColor="#FFFFFF">
+            android:layout_marginTop="16dp"
+            app:cardCornerRadius="20dp"
+            app:cardElevation="0dp"
+            app:cardBackgroundColor="@android:color/transparent">
 
             <LinearLayout
+                android:id="@+id/llSelfieContent"
                 android:layout_width="match_parent"
                 android:layout_height="wrap_content"
                 android:orientation="vertical"
@@ -59,16 +70,16 @@
                 android:gravity="center">
 
                 <FrameLayout
-                    android:layout_width="80dp"
-                    android:layout_height="80dp"
-                    android:background="@drawable/bg_icon_blue"
+                    android:layout_width="72dp"
+                    android:layout_height="72dp"
+                    android:background="@drawable/bg_avatar_circle"
                     android:layout_marginBottom="16dp">
                     <ImageView
                         android:layout_width="32dp"
                         android:layout_height="32dp"
                         android:layout_gravity="center"
-                        android:src="@drawable/ic_map"
-                        app:tint="#4285F4"/>
+                        android:src="@android:drawable/ic_menu_camera"
+                        app:tint="#FF7A00"/>
                 </FrameLayout>
 
                 <TextView
@@ -76,7 +87,7 @@
                     android:layout_width="wrap_content"
                     android:layout_height="wrap_content"
                     android:text="Verifying location..."
-                    android:textColor="#2A2A35"
+                    android:textColor="#1C1C1E"
                     android:textSize="18sp"
                     android:textStyle="bold"
                     android:gravity="center"/>
@@ -86,19 +97,19 @@
                     android:layout_width="wrap_content"
                     android:layout_height="wrap_content"
                     android:text="Please wait while we check your distance from the office."
-                    android:textColor="#7A8B99"
+                    android:textColor="#6C6C70"
                     android:textSize="13sp"
                     android:layout_marginTop="8dp"
                     android:gravity="center"
-                    android:paddingStart="24dp"
-                    android:paddingEnd="24dp"/>
+                    android:paddingStart="16dp"
+                    android:paddingEnd="16dp"/>
 
                 <TextView
                     android:id="@+id/btnRefreshLocation"
                     android:layout_width="wrap_content"
                     android:layout_height="wrap_content"
                     android:text="Refresh Location"
-                    android:textColor="#4285F4"
+                    android:textColor="#FF7A00"
                     android:textSize="13sp"
                     android:textStyle="bold"
                     android:padding="8dp"
@@ -109,48 +120,35 @@
 
                 <View
                     android:layout_width="match_parent"
-                    android:layout_height="1dp"
-                    android:background="#F1F3F5"
-                    android:layout_marginTop="24dp"
-                    android:layout_marginBottom="24dp"/>
+                    android:layout_height="0.5dp"
+                    android:background="#3D000000"
+                    android:layout_marginTop="20dp"
+                    android:layout_marginBottom="20dp"/>
 
                 <Button
                     android:id="@+id/btnAttendance"
                     android:layout_width="match_parent"
-                    android:layout_height="56dp"
+                    android:layout_height="54dp"
                     android:text="Mark Attendance"
                     android:textColor="#FFFFFF"
-                    android:background="@drawable/bg_neu_btn_blue"
+                    android:backgroundTint="#FF7A00"
                     android:textAllCaps="false"
                     android:textSize="16sp"
                     android:textStyle="bold"
                     android:enabled="false" />
-
-                <Button
-                    android:id="@+id/btnViewHistory"
-                    android:layout_width="match_parent"
-                    android:layout_height="56dp"
-                    android:text="View Attendance History"
-                    android:textColor="#4285F4"
-                    android:background="@android:color/transparent"
-                    android:textAllCaps="false"
-                    android:textSize="14sp"
-                    android:textStyle="bold"
-                    android:layout_marginTop="8dp" />
 
             </LinearLayout>
         </androidx.cardview.widget.CardView>
 
         <!-- ─── Mini Calendar Card ─── -->
         <androidx.cardview.widget.CardView
-    style="@style/IPhoneCardView"
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
             android:layout_marginStart="24dp"
             android:layout_marginEnd="24dp"
-            android:layout_marginTop="20dp"
-
-
+            android:layout_marginTop="16dp"
+            app:cardCornerRadius="20dp"
+            app:cardElevation="2dp"
             app:cardBackgroundColor="#FFFFFF">
 
             <LinearLayout

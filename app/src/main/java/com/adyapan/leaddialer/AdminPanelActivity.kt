@@ -97,6 +97,10 @@ class AdminPanelActivity : AppCompatActivity() {
                     loadFragment(AdminComposeFragment.newInstance("dashboard"), "Dashboard")
                     fab.hide()
                 }
+                R.id.navAdminTeamStatus -> {
+                    loadFragment(TeamStatusFragment(), "Team Status")
+                    fab.hide()
+                }
                 R.id.navAdminEmployees -> {
                     loadFragment(AdminEmployeesFragment(), "Employees")
                     fab.show()

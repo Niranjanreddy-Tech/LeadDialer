@@ -6,6 +6,11 @@
             android:title="Dashboard"/>
 
         <item
+            android:id="@+id/navAdminTeamStatus"
+            android:icon="@android:drawable/ic_menu_compass"
+            android:title="👥 Team Status"/>
+
+        <item
             android:id="@+id/navAdminEmployees"
             android:icon="@drawable/ic_leads"
             android:title="Employees"/>

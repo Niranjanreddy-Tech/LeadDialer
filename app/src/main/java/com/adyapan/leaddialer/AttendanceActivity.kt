@@ -38,7 +38,7 @@ import java.util.*
 class AttendanceActivity : AppCompatActivity() {
 
     private lateinit var btn: Button
-    private lateinit var btnViewHistory: Button
+    private lateinit var btnViewHistory: TextView
     private lateinit var status: TextView
     private lateinit var subStatus: TextView
 
@@ -84,7 +84,9 @@ class AttendanceActivity : AppCompatActivity() {
                 if (uri != null) {
                     try {
                         val base64 = encodeUriToBase64(uri)
-                        if (isCheckedIn) saveCheckOut(base64) else saveCheckIn(base64)
+                        getNetworkTime { secureDate ->
+                            if (isCheckedIn) saveCheckOut(base64, secureDate) else saveCheckIn(base64, secureDate)
+                        }
                     } catch (e: Exception) {
                         btn.isEnabled = true
                         Toast.makeText(this, "Photo processing failed: ${e.message}", Toast.LENGTH_SHORT).show()
@@ -258,14 +260,23 @@ class AttendanceActivity : AppCompatActivity() {
                 val bgColor: Int
                 val txtColor: Int
                 when {
-                    isOff && !isFuture -> { bgColor = Color.parseColor("#F3F4F6"); txtColor = Color.parseColor("#9CA3AF") }
-                    isFuture           -> { bgColor = Color.TRANSPARENT;            txtColor = Color.parseColor("#D1D5DB") }
-                    recStatus == "Present" -> { bgColor = Color.parseColor("#DCFCE7"); txtColor = Color.parseColor("#22C55E") }
-                    recStatus == "Late"    -> { bgColor = Color.parseColor("#FEF3C7"); txtColor = Color.parseColor("#F59E0B") }
-                    recStatus == "Half Day" -> { bgColor = Color.parseColor("#E0F2FE"); txtColor = Color.parseColor("#0284C7") }
-                    recStatus != null      -> { bgColor = Color.parseColor("#FEE2E2"); txtColor = Color.parseColor("#EF4444") }
+                    isFuture           -> { bgColor = Color.TRANSPARENT;            txtColor = Color.parseColor("#AEAEB2") }
+                    recStatus == "Present" -> { bgColor = Color.parseColor("#3334C759"); txtColor = Color.parseColor("#34C759") } // 20% success green
+                    recStatus == "Late"    -> { bgColor = Color.parseColor("#33FF9500"); txtColor = Color.parseColor("#FF9500") } // 20% warning amber
+                    recStatus == "Half Day" -> { bgColor = Color.parseColor("#330284C7"); txtColor = Color.parseColor("#0284C7") }
+                    recStatus != null      -> { bgColor = Color.parseColor("#33FF3B30"); txtColor = Color.parseColor("#FF3B30") } // 20% danger red
+                    isOff && !isFuture -> { bgColor = Color.parseColor("#0A000000"); txtColor = Color.parseColor("#AEAEB2") } // 4% black
                     else -> { // Past, no record = absent
-                        bgColor  = Color.parseColor("#FEF2F2"); txtColor = Color.parseColor("#FCA5A5")
+                        bgColor  = Color.parseColor("#14FF3B30"); txtColor = Color.parseColor("#80FF3B30") // 8% danger bg, 50% text
+                    }
+                }
+
+                val cellBackground = android.graphics.drawable.GradientDrawable().apply {
+                    shape = android.graphics.drawable.GradientDrawable.RECTANGLE
+                    cornerRadius = dpToPx(8).toFloat()
+                    setColor(bgColor)
+                    if (isToday) {
+                        setStroke(dpToPx(2), Color.parseColor("#FF7A00"))
                     }
                 }
 
@@ -273,18 +284,12 @@ class AttendanceActivity : AppCompatActivity() {
                     text = "$dayNum"
                     gravity = Gravity.CENTER
                     textSize = 12f
-                    setTextColor(if (isToday) Color.parseColor("#4285F4") else txtColor)
+                    setTextColor(if (isToday) Color.parseColor("#FF7A00") else txtColor)
                     typeface = if (isToday) Typeface.DEFAULT_BOLD else Typeface.DEFAULT
-                    setBackgroundColor(bgColor)
+                    background = cellBackground
                     setPadding(4, 8, 4, 8)
-                    layoutParams = LinearLayout.LayoutParams(0, dpToPx(38), 1f).apply {
-                        setMargins(2, 2, 2, 2)
-                    }
-                    // Blue border for today
-                    if (isToday) {
-                        background = androidx.core.content.res.ResourcesCompat.getDrawable(
-                            resources, R.drawable.bg_calendar_today, theme
-                        )
+                    layoutParams = LinearLayout.LayoutParams(0, dpToPx(36), 1f).apply {
+                        setMargins(3, 3, 3, 3)
                     }
                     // Click: show bottom sheet for that date
                     if (!isFuture) {
@@ -318,7 +323,8 @@ class AttendanceActivity : AppCompatActivity() {
         val tvCheckOut  = view.findViewById<TextView>(R.id.tvDayDetailCheckOut)
         val tvWeeklyOff = view.findViewById<TextView>(R.id.tvDayDetailWeeklyOff)
 
-        if (isOff) {
+        val hasRecord = attendanceMap[dateKey] != null
+        if (isOff && !hasRecord) {
             tvWeeklyOff.visibility = View.VISIBLE
             tvWeeklyOff.text = "Weekly Off (Tuesday)"
             tvStatus.visibility   = View.GONE
@@ -399,6 +405,7 @@ class AttendanceActivity : AppCompatActivity() {
         status.text    = "Fetching location..."
         subStatus.text = "Please wait a moment."
         btn.isEnabled  = false
+        updateSelfieCardBackground(intArrayOf(Color.parseColor("#FFF3E8"), Color.parseColor("#FFF0E0")))
 
         // 1. Try to get a fresh location
         val cts = com.google.android.gms.tasks.CancellationTokenSource()
@@ -414,6 +421,7 @@ class AttendanceActivity : AppCompatActivity() {
                             status.text    = "Location error"
                             subStatus.text = "Enable GPS and try again."
                             btn.isEnabled  = true
+                            updateSelfieCardBackground(intArrayOf(Color.parseColor("#FFECEB"), Color.parseColor("#FFD1CF")))
                         }
                     }
                 }
@@ -424,6 +432,7 @@ class AttendanceActivity : AppCompatActivity() {
         if (location.isFromMockProvider) {
             status.text    = "Mock Location Detected"
             subStatus.text = "Fake GPS is not allowed."
+            updateSelfieCardBackground(intArrayOf(Color.parseColor("#FFECEB"), Color.parseColor("#FFD1CF")))
             return
         }
         lat = location.latitude
@@ -440,6 +449,7 @@ class AttendanceActivity : AppCompatActivity() {
             status.text    = "Outside Office"
             subStatus.text = "You are ${distanceMeters}m away. Move inside the office to mark attendance."
             btn.isEnabled  = false
+            updateSelfieCardBackground(intArrayOf(Color.parseColor("#FFECEB"), Color.parseColor("#FFD1CF")))
         }
     }
 
@@ -457,6 +467,7 @@ class AttendanceActivity : AppCompatActivity() {
                     status.text    = "Device Locked"
                     subStatus.text = "This phone has already been used to mark attendance for another employee today."
                     btn.visibility = View.GONE
+                    updateSelfieCardBackground(intArrayOf(Color.parseColor("#FEF3C7"), Color.parseColor("#FFE599")))
                     return@addOnSuccessListener
                 }
                 FirebaseFirestore.getInstance()
@@ -469,13 +480,16 @@ class AttendanceActivity : AppCompatActivity() {
                                 isCheckedIn   = false
                                 btn.text      = "Attendance Completed"
                                 btn.isEnabled = false
+                                updateSelfieCardBackground(intArrayOf(Color.parseColor("#E8F5E9"), Color.parseColor("#C8E6C9")))
                             } else {
                                 isCheckedIn   = true
                                 btn.text      = "Check-Out"
+                                updateSelfieCardBackground(intArrayOf(Color.parseColor("#E8F5E9"), Color.parseColor("#C8E6C9")))
                             }
                         } else {
                             isCheckedIn   = false
                             btn.text      = "Check-In"
+                            updateSelfieCardBackground(intArrayOf(Color.parseColor("#E3F2FD"), Color.parseColor("#BBDEFB")))
                         }
                         setupSelfieCapture()
                     }
@@ -505,12 +519,38 @@ class AttendanceActivity : AppCompatActivity() {
         }
     }
 
-    // Encode image file URI to Base64 (compressed, ~320px)
+    // Encode image file URI to Base64 (compressed & downsampled to save memory)
     private fun encodeUriToBase64(uri: Uri): String {
-        val inputStream = contentResolver.openInputStream(uri)
-            ?: throw Exception("Cannot read photo file")
-        val originalBitmap = BitmapFactory.decodeStream(inputStream)
-        inputStream.close()
+        // Step 1: Decode dimensions only (No memory allocation)
+        val options = BitmapFactory.Options().apply {
+            inJustDecodeBounds = true
+        }
+        var inputStream = contentResolver.openInputStream(uri)
+        BitmapFactory.decodeStream(inputStream, null, options)
+        inputStream?.close()
+
+        val origWidth = options.outWidth
+        val origHeight = options.outHeight
+
+        // Step 2: Calculate target sample size (Target max dimension ~640px for safety)
+        val targetMax = 640
+        var inSampleSize = 1
+        if (origWidth > targetMax || origHeight > targetMax) {
+            val halfWidth = origWidth / 2
+            val halfHeight = origHeight / 2
+            while ((halfWidth / inSampleSize) >= targetMax && (halfHeight / inSampleSize) >= targetMax) {
+                inSampleSize *= 2
+            }
+        }
+
+        // Step 3: Decode with target inSampleSize (Downsampled load, extreme memory saver!)
+        val decodeOptions = BitmapFactory.Options().apply {
+            this.inSampleSize = inSampleSize
+        }
+        inputStream = contentResolver.openInputStream(uri)
+        val originalBitmap = BitmapFactory.decodeStream(inputStream, null, decodeOptions)
+            ?: throw Exception("Cannot decode photo file")
+        inputStream?.close()
 
         // Fix rotation using EXIF
         val rotatedBitmap = try {
@@ -525,12 +565,22 @@ class AttendanceActivity : AppCompatActivity() {
             }
             if (rotation != 0f) {
                 val matrix = Matrix().apply { postRotate(rotation) }
-                Bitmap.createBitmap(originalBitmap, 0, 0, originalBitmap.width, originalBitmap.height, matrix, true)
+                val rotated = Bitmap.createBitmap(originalBitmap, 0, 0, originalBitmap.width, originalBitmap.height, matrix, true)
+                if (rotated != originalBitmap) {
+                    originalBitmap.recycle() // release memory of intermediate bitmap
+                }
+                rotated
             } else originalBitmap
         } catch (e: Exception) { originalBitmap }
 
-        return encodeBitmapToBase64(rotatedBitmap)
+        val base64Result = encodeBitmapToBase64(rotatedBitmap)
+        if (rotatedBitmap != originalBitmap) {
+            rotatedBitmap.recycle()
+        }
+        return base64Result
     }
+
+
 
     private fun encodeBitmapToBase64(bitmap: Bitmap): String {
         val maxDimension = 320
@@ -598,16 +648,16 @@ class AttendanceActivity : AppCompatActivity() {
     }
 
     // ── Check-In ──────────────────────────────────────────────────────────
-    private fun saveCheckIn(selfieBase64: String) {
+    private fun saveCheckIn(selfieBase64: String, secureDate: Date) {
         val user   = FirebaseAuth.getInstance().currentUser ?: return
         val userId = user.uid
-        val date   = getDate()
-        val time   = getTime()
+        val date   = getDate(secureDate)
+        val time   = getTime(secureDate)
         val statusVal = determineStatusForTime(time)
         val email  = user.email ?: ""
         val empName = if (email.contains("@")) email.substringBefore("@").replaceFirstChar { it.uppercase() } else "Employee"
 
-        val lockData = hashMapOf("userId" to userId, "timestamp" to System.currentTimeMillis())
+        val lockData = hashMapOf("userId" to userId, "timestamp" to secureDate.time)
         val attData  = hashMapOf(
             "userId" to userId, "employeeName" to empName, "date" to date,
             "checkIn" to time, "checkOut" to null, "status" to statusVal,
@@ -624,6 +674,7 @@ class AttendanceActivity : AppCompatActivity() {
                 btn.text      = "Check-Out"
                 btn.isEnabled = true   // re-enable for checkout
                 isCheckedIn   = true
+                updateSelfieCardBackground(intArrayOf(Color.parseColor("#E8F5E9"), Color.parseColor("#C8E6C9")))
                 // Refresh calendar
                 attendanceMap[date] = statusVal
                 checkInTimeMap[date] = time
@@ -652,12 +703,13 @@ class AttendanceActivity : AppCompatActivity() {
     }
 
     // ── Check-Out ─────────────────────────────────────────────────────────
-    private fun saveCheckOut(selfieBase64: String) {
+    private fun saveCheckOut(selfieBase64: String, secureDate: Date) {
         val user   = FirebaseAuth.getInstance().currentUser ?: return
         val userId = user.uid
-        val date   = getDate()
-        val time   = getTime()
-        val cal    = Calendar.getInstance()
+        val date   = getDate(secureDate)
+        val time   = getTime(secureDate)
+        val cal = Calendar.getInstance(java.util.TimeZone.getTimeZone("Asia/Kolkata"))
+        cal.time = secureDate
         val isEarlyLeave = cal.get(Calendar.HOUR_OF_DAY) < 20
 
         val checkInTimeStr = checkInTimeMap[date] ?: "11:00:00"
@@ -695,6 +747,7 @@ class AttendanceActivity : AppCompatActivity() {
             .update(updates)
             .addOnSuccessListener {
                 attendanceMap[date] = newStatus
+                updateSelfieCardBackground(intArrayOf(Color.parseColor("#E8F5E9"), Color.parseColor("#C8E6C9")))
                 renderCalendar()
                 val msg = if (isEarlyLeave) {
                     if (newStatus == "Absent") "Check-Out Absent (Worked < 2.5h)" else "Check-Out Early Leave (Half Day)"
@@ -772,8 +825,60 @@ class AttendanceActivity : AppCompatActivity() {
         return determineStatusForTime(getTime())
     }
 
-    private fun getDate() = SimpleDateFormat("yyyy-MM-dd", Locale.getDefault()).format(Date())
-    private fun getTime() = SimpleDateFormat("HH:mm:ss", Locale.getDefault()).format(Date())
+    private fun getDate(dateObj: Date = Date()): String {
+        val sdf = SimpleDateFormat("yyyy-MM-dd", Locale.US)
+        sdf.timeZone = java.util.TimeZone.getTimeZone("Asia/Kolkata")
+        return sdf.format(dateObj)
+    }
+
+    private fun getTime(dateObj: Date = Date()): String {
+        val sdf = SimpleDateFormat("HH:mm:ss", Locale.US)
+        sdf.timeZone = java.util.TimeZone.getTimeZone("Asia/Kolkata")
+        return sdf.format(dateObj)
+    }
+
+    private fun getNetworkTime(callback: (Date) -> Unit) {
+        val progress = android.app.ProgressDialog(this).apply {
+            setMessage("Verifying secure time...")
+            setCancelable(false)
+            show()
+        }
+        Thread {
+            try {
+                val url = java.net.URL("https://www.google.com")
+                val connection = url.openConnection() as java.net.HttpURLConnection
+                connection.requestMethod = "HEAD"
+                connection.connectTimeout = 3000
+                connection.readTimeout = 3000
+                val dateHeader = connection.date
+                runOnUiThread {
+                    progress.dismiss()
+                    if (dateHeader > 0) {
+                        callback(Date(dateHeader))
+                    } else {
+                        callback(Date())
+                    }
+                }
+            } catch (e: Exception) {
+                runOnUiThread {
+                    progress.dismiss()
+                    callback(Date())
+                }
+            }
+        }.start()
+    }
+
+    private fun updateSelfieCardBackground(gradientColors: IntArray) {
+        val selfieContent = findViewById<LinearLayout>(R.id.llSelfieContent) ?: return
+        val drawable = android.graphics.drawable.GradientDrawable(
+            android.graphics.drawable.GradientDrawable.Orientation.TL_BR,
+            gradientColors
+        ).apply {
+            cornerRadius = dpToPx(20).toFloat()
+            setStroke(dpToPx(1), Color.parseColor("#14000000")) // 8% black border
+        }
+        selfieContent.background = drawable
+    }
 
     private fun dpToPx(dp: Int): Int = (dp * resources.displayMetrics.density).toInt()
 }

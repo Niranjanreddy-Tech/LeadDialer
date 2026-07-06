@@ -36,4 +36,12 @@ interface CallRecordDao {
 
     @Query("SELECT COUNT(*) FROM call_records WHERE calledAt >= :dayStart AND calledAt < :dayEnd")
     suspend fun countTodayCalls(dayStart: Long, dayEnd: Long): Int
+
+    /** Updates duration + status for an existing auto-logged record. */
+    @Query("UPDATE call_records SET duration = :duration, status = :status WHERE phone = :phone AND calledAt = :calledAt")
+    suspend fun updateDurationAndStatus(phone: String, calledAt: Long, duration: Long, status: String)
+
+    /** Deletes a record by phone + time (used to remove false-trigger auto-log). */
+    @Query("DELETE FROM call_records WHERE phone = :phone AND calledAt = :calledAt")
+    suspend fun deleteByPhoneAndTime(phone: String, calledAt: Long)
 }

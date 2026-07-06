@@ -37,6 +37,9 @@ class CustomCameraActivity : AppCompatActivity() {
     private var imageCapture: ImageCapture? = null
     private var outputUri: Uri? = null
     private lateinit var cameraExecutor: ExecutorService
+    private var lensFacing = CameraSelector.LENS_FACING_FRONT
+    private lateinit var faceGuideCircle: View
+    private lateinit var tvInstructions: View
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -47,6 +50,26 @@ class CustomCameraActivity : AppCompatActivity() {
         btnCaptureInner = findViewById(R.id.btnCaptureInner)
         btnBack = findViewById(R.id.btnBack)
         progressBar = findViewById(R.id.progressBar)
+        faceGuideCircle = findViewById(R.id.faceGuideCircle)
+        tvInstructions = findViewById(R.id.tvInstructions)
+
+        val btnSwitchCamera: ImageButton = findViewById(R.id.btnSwitchCamera)
+        btnSwitchCamera.setOnClickListener {
+            lensFacing = if (lensFacing == CameraSelector.LENS_FACING_FRONT) {
+                CameraSelector.LENS_FACING_BACK
+            } else {
+                CameraSelector.LENS_FACING_FRONT
+            }
+            // Toggle guide circle visibility based on front/back camera
+            if (lensFacing == CameraSelector.LENS_FACING_BACK) {
+                faceGuideCircle.visibility = View.GONE
+                tvInstructions.visibility = View.GONE
+            } else {
+                faceGuideCircle.visibility = View.VISIBLE
+                tvInstructions.visibility = View.VISIBLE
+            }
+            startCamera()
+        }
 
         cameraExecutor = Executors.newSingleThreadExecutor()
 
@@ -91,8 +114,10 @@ class CustomCameraActivity : AppCompatActivity() {
                 .setCaptureMode(ImageCapture.CAPTURE_MODE_MINIMIZE_LATENCY)
                 .build()
 
-            // Forces FRONT camera only
-            val cameraSelector = CameraSelector.DEFAULT_FRONT_CAMERA
+            // Select front or back camera dynamically
+            val cameraSelector = CameraSelector.Builder()
+                .requireLensFacing(lensFacing)
+                .build()
 
             try {
                 // Unbind usecases before rebinding
