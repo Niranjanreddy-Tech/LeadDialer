@@ -248,16 +248,17 @@ class IncomingCallReceiver : BroadcastReceiver() {
         val offhookTime = prefs.getLong(CallManager.KEY_OFFHOOK_TIME, 0L)
         val startTime   = prefs.getLong("call_start_time", 0L)
         val phone       = prefs.getString("call_phone", "") ?: ""
-        val name        = prefs.getString("call_name", "") ?: ""
+        val name        = prefs.getString("call_name",  "") ?: ""
 
         val connectedMs = if (offhookTime > 0L) actualEnd - offhookTime
                           else actualEnd - startTime
 
         val isIncoming  = prefs.getBoolean("is_incoming_call", false)
 
-        // Dual-SIM false trigger: SIM picker OFFHOOK→IDLE < 2s — ignore this one (for OUTGOING only)
-        if (!isIncoming && connectedMs < 2000L) {
-            Log.d(TAG, "Connected duration ${connectedMs}ms < 2s — dual-SIM false trigger, resetting timings only")
+        // Dual-SIM false trigger: SIM picker OFFHOOK→IDLE < 1s — ignore (for OUTGOING only)
+        // Threshold reduced from 2s → 1s to avoid accidentally resetting real short calls
+        if (!isIncoming && connectedMs < 1000L) {
+            Log.d(TAG, "Connected duration ${connectedMs}ms < 1s — dual-SIM false trigger, resetting timings only")
             prefs.edit()
                 .putLong(CallManager.KEY_ACTUAL_END, 0L)
                 .putLong(CallManager.KEY_OFFHOOK_TIME, 0L)
@@ -280,12 +281,25 @@ class IncomingCallReceiver : BroadcastReceiver() {
             return
         }
 
-        // Real call ended — compute duration and build record
-        val duration   = (connectedMs / 1000).coerceAtLeast(0L)
-        val calledAt   = if (startTime > 0L) startTime else actualEnd - connectedMs
+        // ── Duration: CallLog is MOST ACCURATE — use it as primary source ────────
+        // Our calculated connectedMs can be wrong on dual-SIM phones because
+        // OFFHOOK may fire at SIM-selection time, not actual-connect time.
+        // The OS telephony layer counts duration from actual connection → use it.
+        val callLogDuration = getCallLogDuration(context, phone, startTime, actualEnd)
+        val duration = when {
+            callLogDuration != null && callLogDuration > 0 -> {
+                Log.d(TAG, "Duration from CallLog: ${callLogDuration}s (our calc was ${connectedMs/1000}s)")
+                callLogDuration
+            }
+            else -> {
+                // Fallback: use our calculated value
+                Log.d(TAG, "Duration fallback (no CallLog match): ${connectedMs/1000}s")
+                (connectedMs / 1000).coerceAtLeast(1L)
+            }
+        }
 
-        // Format time for display: "Called at HH:mm AM/PM"
-        val timeFmt    = SimpleDateFormat("hh:mm a", Locale.getDefault())
+        val calledAt    = if (startTime > 0L) startTime else actualEnd - (duration * 1000)
+        val timeFmt     = SimpleDateFormat("hh:mm a", Locale.getDefault())
         val calledAtStr = timeFmt.format(Date(calledAt))
 
         Log.d(TAG, "Real call ended: name=$name phone=$phone duration=${duration}s calledAt=$calledAtStr")
@@ -325,6 +339,65 @@ class IncomingCallReceiver : BroadcastReceiver() {
         // Android 10+ where direct startActivity() from background is blocked.
         CallPopupNotifier.show(context, record, calledAtStr)
         Log.d(TAG, "CallPopupNotifier.show() fired for ${record.name} | ${record.duration}s")
+    }
+
+    /**
+     * Reads the call duration directly from Android CallLog — the most accurate source.
+     * The OS telephony layer counts duration from actual connection (not from dial time),
+     * so this matches exactly what the phone dialer displays.
+     *
+     * Matches by last 10 digits to handle +91 prefix differences.
+     * Searches calls that started within 30 minutes of [startTime].
+     * Returns null if no matching call is found in the log yet.
+     */
+    private fun getCallLogDuration(
+        context:   Context,
+        phone:     String,
+        startTime: Long,
+        actualEnd: Long
+    ): Long? {
+        if (phone.isBlank()) return null
+        val cleanPhone = phone.filter { it.isDigit() }.takeLast(10)
+        return try {
+            val cursor = context.contentResolver.query(
+                android.provider.CallLog.Calls.CONTENT_URI,
+                arrayOf(
+                    android.provider.CallLog.Calls.NUMBER,
+                    android.provider.CallLog.Calls.DATE,
+                    android.provider.CallLog.Calls.DURATION,
+                    android.provider.CallLog.Calls.TYPE
+                ),
+                // Search calls within ±30 min of our start time
+                "${android.provider.CallLog.Calls.DATE} > ? AND ${android.provider.CallLog.Calls.DATE} <= ?",
+                arrayOf(
+                    (startTime - 30_000L).toString(),
+                    (actualEnd + 5_000L).toString()
+                ),
+                "${android.provider.CallLog.Calls.DATE} DESC LIMIT 10"
+            )
+            var result: Long? = null
+            cursor?.use {
+                while (it.moveToNext()) {
+                    val numIdx  = it.getColumnIndex(android.provider.CallLog.Calls.NUMBER)
+                    val durIdx  = it.getColumnIndex(android.provider.CallLog.Calls.DURATION)
+                    val typeIdx = it.getColumnIndex(android.provider.CallLog.Calls.TYPE)
+                    if (numIdx < 0 || durIdx < 0 || typeIdx < 0) continue
+                    val logNum   = (it.getString(numIdx) ?: "").filter { c -> c.isDigit() }.takeLast(10)
+                    val dur      = it.getLong(durIdx)
+                    val callType = it.getInt(typeIdx)
+                    val isOut    = callType == android.provider.CallLog.Calls.OUTGOING_TYPE
+                    val isIn     = callType == android.provider.CallLog.Calls.INCOMING_TYPE
+                    if (!isOut && !isIn) continue
+                    if (logNum != cleanPhone) continue
+                    result = dur   // may be 0 if OS hasn't written yet — caller checks
+                    break
+                }
+            }
+            result
+        } catch (e: Exception) {
+            Log.w(TAG, "getCallLogDuration error: ${e.message}")
+            null
+        }
     }
 
     private fun checkIncomingCallLogAndShowPopup(context: Context) {
