@@ -184,31 +184,49 @@ object CallManager {
 
         if (finalEnd == 0L) {
             Log.d(TAG, "actualEnd not set yet — performing call log fallback check")
-            // Try to find the call log entry for this phone number from the last 2 minutes
+            // ── FIX: Don't use exact NUMBER= match — network may add +91 prefix ──
+            // Instead: get most recent outgoing call by time, then match last 10 digits.
+            // Example: dialed "7654253873" but CallLog has "+917654253873" → exact fails!
             val resolver = context.contentResolver
             try {
+                val cleanSavedPhone = phone.filter { it.isDigit() }.takeLast(10)
                 val cursor = resolver.query(
                     android.provider.CallLog.Calls.CONTENT_URI,
-                    arrayOf(android.provider.CallLog.Calls.DATE, android.provider.CallLog.Calls.DURATION),
-                    "${android.provider.CallLog.Calls.NUMBER} = ? AND ${android.provider.CallLog.Calls.TYPE} = ?",
-                    arrayOf(phone, android.provider.CallLog.Calls.OUTGOING_TYPE.toString()),
-                    "${android.provider.CallLog.Calls.DATE} DESC LIMIT 1"
+                    arrayOf(
+                        android.provider.CallLog.Calls.NUMBER,
+                        android.provider.CallLog.Calls.DATE,
+                        android.provider.CallLog.Calls.DURATION,
+                        android.provider.CallLog.Calls.TYPE
+                    ),
+                    "${android.provider.CallLog.Calls.TYPE} = ? AND ${android.provider.CallLog.Calls.DATE} > ?",
+                    arrayOf(
+                        android.provider.CallLog.Calls.OUTGOING_TYPE.toString(),
+                        (startTime - 30_000L).toString()          // calls after our call start
+                    ),
+                    "${android.provider.CallLog.Calls.DATE} DESC LIMIT 5"   // check last 5 outgoing
                 )
                 cursor?.use {
-                    if (it.moveToFirst()) {
-                        val dateIndex = it.getColumnIndex(android.provider.CallLog.Calls.DATE)
-                        val durationIndex = it.getColumnIndex(android.provider.CallLog.Calls.DURATION)
-                        if (dateIndex >= 0 && durationIndex >= 0) {
-                            val timestamp = it.getLong(dateIndex)
-                            val dur = it.getLong(durationIndex)
-                            // If the call log timestamp is after our start time - 30 seconds
-                            // Window: 30 minutes (handles long calls of 15+ minutes)
-                            if (timestamp > startTime - 30000L && System.currentTimeMillis() - timestamp < 1800000L) {
-                                finalEnd = timestamp + (dur * 1000)
-                                callLogDuration = dur
-                                Log.d(TAG, "Fallback call log match found: duration=$dur, timestamp=$timestamp")
-                            }
-                        }
+                    while (it.moveToNext()) {
+                        val numIdx  = it.getColumnIndex(android.provider.CallLog.Calls.NUMBER)
+                        val dateIdx = it.getColumnIndex(android.provider.CallLog.Calls.DATE)
+                        val durIdx  = it.getColumnIndex(android.provider.CallLog.Calls.DURATION)
+                        if (numIdx < 0 || dateIdx < 0 || durIdx < 0) continue
+
+                        val logNum    = it.getString(numIdx) ?: continue
+                        val timestamp = it.getLong(dateIdx)
+                        val dur       = it.getLong(durIdx)
+
+                        // Match by last 10 digits — handles +91, 0 prefixes, etc.
+                        val cleanLogNum = logNum.filter { c -> c.isDigit() }.takeLast(10)
+                        if (cleanLogNum != cleanSavedPhone) continue
+
+                        // Within 30-minute window
+                        if (System.currentTimeMillis() - timestamp > 1_800_000L) continue
+
+                        finalEnd        = timestamp + (dur * 1000)
+                        callLogDuration = dur
+                        Log.d(TAG, "Fallback match: $logNum→last10=$cleanLogNum | dur=${dur}s | ts=$timestamp")
+                        break
                     }
                 }
             } catch (e: Exception) {
