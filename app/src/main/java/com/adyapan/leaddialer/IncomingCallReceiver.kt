@@ -287,34 +287,45 @@ class IncomingCallReceiver : BroadcastReceiver() {
         }
 
         // ── Duration: CallLog is MOST ACCURATE — use it as primary source ────────
-        // Our calculated connectedMs can be wrong on dual-SIM phones because
-        // OFFHOOK may fire at SIM-selection time, not actual-connect time.
-        // The OS telephony layer counts duration from actual connection → use it.
+        // The OS telephony layer counts duration from actual connection.
+        // callLogDuration == null  → no CallLog entry yet (use fallback calc)
+        // callLogDuration == 0     → OS confirmed call NOT answered (show 0, not ring time)
+        // callLogDuration > 0      → real talk time ✅
         val callLogDuration = getCallLogDuration(context, phone, startTime, actualEnd)
         val duration = when {
             callLogDuration != null && callLogDuration > 0 -> {
-                Log.d(TAG, "Duration from CallLog: ${callLogDuration}s (our calc was ${connectedMs/1000}s)")
+                // Call was answered — use exact OS-measured talk time
+                Log.d(TAG, "Duration from CallLog: ${callLogDuration}s (ring calc was ${connectedMs/1000}s)")
                 callLogDuration
             }
+            callLogDuration != null && callLogDuration == 0L -> {
+                // CallLog found BUT duration=0 → call was NOT answered (rejected/no answer)
+                // Do NOT use ring time as duration — show 0 correctly
+                Log.d(TAG, "CallLog duration=0 → call not answered, setting 0 (ring was ${connectedMs/1000}s)")
+                0L
+            }
             else -> {
-                // Fallback: use our calculated value
-                Log.d(TAG, "Duration fallback (no CallLog match): ${connectedMs/1000}s")
-                (connectedMs / 1000).coerceAtLeast(1L)
+                // No CallLog entry found at all — use calculated as last resort
+                Log.d(TAG, "No CallLog entry found — fallback calc: ${connectedMs/1000}s")
+                (connectedMs / 1000).coerceAtLeast(0L)
             }
         }
+
+        // Auto-set status for unanswered calls
+        val autoStatus = if (duration == 0L) "Not Connected" else "Pending"
 
         val calledAt    = if (startTime > 0L) startTime else actualEnd - (duration * 1000)
         val timeFmt     = SimpleDateFormat("hh:mm a", Locale.getDefault())
         val calledAtStr = timeFmt.format(Date(calledAt))
 
-        Log.d(TAG, "Real call ended: name=$name phone=$phone duration=${duration}s calledAt=$calledAtStr")
+        Log.d(TAG, "Call ended: name=$name phone=$phone duration=${duration}s status=$autoStatus calledAt=$calledAtStr")
 
         val record = CallRecord(
             phone     = phone,
             name      = name,
             duration  = duration,
             calledAt  = calledAt,
-            status    = "Pending"
+            status    = autoStatus
         )
 
         // ── AUTO-LOG: Update the preliminary record with real duration ──────────
