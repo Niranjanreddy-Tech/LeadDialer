@@ -148,7 +148,7 @@
 
                 <Button
                     android:id="@+id/btnNotConnected"
-                    android:text="No Answer"
+                    android:text="Not Connected"
                     android:backgroundTint="#EF4444"
                     android:textColor="@android:color/white"
                     android:textSize="13sp"

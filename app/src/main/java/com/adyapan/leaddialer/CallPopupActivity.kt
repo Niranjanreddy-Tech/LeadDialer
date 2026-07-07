@@ -181,7 +181,8 @@ class CallPopupActivity : AppCompatActivity() {
             }
             dialog.dismiss()
 
-            Toast.makeText(this, "$selected", Toast.LENGTH_SHORT).show()
+            // Clear confirmation toast
+            Toast.makeText(this, "✅ Saved: $selected", Toast.LENGTH_SHORT).show()
 
             if (selected in brochureStatuses) {
                 showWhatsAppDialog(record, status = selected, showBrochure = true)
@@ -192,20 +193,43 @@ class CallPopupActivity : AppCompatActivity() {
             }
         }
 
-        view.findViewById<Button>(R.id.btnConnected).setOnClickListener    { saveStatus("Wrong Number") }
+        val allButtons = listOf(
+            view.findViewById<Button>(R.id.btnConnected),
+            view.findViewById<Button>(R.id.btnNotConnected),
+            view.findViewById<Button>(R.id.btnBusy),
+            view.findViewById<Button>(R.id.btnInterested),
+            view.findViewById<Button>(R.id.btnNotInterested),
+            view.findViewById<Button>(R.id.btnCustom),
+        )
+
+        fun disableAllButtons() {
+            allButtons.forEach { it.isEnabled = false; it.alpha = 0.5f }
+        }
+
+        view.findViewById<Button>(R.id.btnConnected).setOnClickListener    {
+            disableAllButtons()
+            saveStatus("Wrong Number")
+        }
         view.findViewById<Button>(R.id.btnNotConnected).setOnClickListener {
+            disableAllButtons()
             saveStatus("Not Connected")
         }
         view.findViewById<Button>(R.id.btnBusy).setOnClickListener {
+            disableAllButtons()
             saveStatus("Busy")
         }
-        view.findViewById<Button>(R.id.btnInterested).setOnClickListener   { saveStatus("Interested")   }
+        view.findViewById<Button>(R.id.btnInterested).setOnClickListener   {
+            disableAllButtons()
+            saveStatus("Interested")
+        }
         view.findViewById<Button>(R.id.btnNotInterested).setOnClickListener {
+            disableAllButtons()
             isNavigatingToNextDialog = true
             dialog.dismiss()
             showNotInterestedReasonDialog(record)
         }
         view.findViewById<Button>(R.id.btnCustom).setOnClickListener {
+            disableAllButtons()
             isNavigatingToNextDialog = true
             dialog.dismiss()
             showCustomStatusDialog(record)
