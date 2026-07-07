@@ -328,33 +328,39 @@ class IncomingCallReceiver : BroadcastReceiver() {
             status    = autoStatus
         )
 
-        // ── AUTO-LOG: Update the preliminary record with real duration ──────────
-        // The preliminary record was saved with duration=0 and status="Dialed" when
-        // the call was initiated. Now we update it with the actual duration.
-        // Status stays "Dialed" until employee fills the popup.
+        // ── AUTO-LOG + POPUP: Sequential — DB saved BEFORE popup fires ────────────
+        // CRITICAL: DB update runs FIRST, popup fires AFTER.
+        // Old code: DB update (async) || popup (async) → race condition
+        //           Employee skips popup before DB update finishes → duration=0 ❌
+        // New code: DB update (await) → popup → employee skips → duration already saved ✅
         CoroutineScope(Dispatchers.IO).launch {
             try {
-                val dao = AppDatabase.getInstance(context).callRecordDao()
+                val dao        = AppDatabase.getInstance(context).callRecordDao()
                 val cleanPhone = phone.filter { it.isDigit() }
-                val autoStatus = if (duration > 0L) "Dialed" else "Not Answered"
-                dao.updateDurationAndStatus(cleanPhone, calledAt, duration, autoStatus)
-                Log.d(TAG, "AUTO-LOG: updated record duration=${duration}s status=$autoStatus for $name")
 
-                // Also push updated record to Firebase (dailyStats + callRecords)
+                // 1. Update Room DB with correct duration — wait for completion
+                dao.updateDurationAndStatus(cleanPhone, calledAt, duration, autoStatus)
+                Log.d(TAG, "AUTO-LOG: DB updated duration=${duration}s status=$autoStatus for $name ✅")
+
+                // 2. Push to Firebase RTDB immediately (offline queue handles no-internet)
                 try {
                     FirestoreSource.saveCallRecord(record.copy(status = autoStatus))
                 } catch (fe: Exception) {
                     Log.w(TAG, "AUTO-LOG: Firebase push failed (will retry on next sync): ${fe.message}")
                 }
             } catch (e: Exception) {
-                Log.e(TAG, "AUTO-LOG: failed to update preliminary record: ${e.message}")
+                Log.e(TAG, "AUTO-LOG: DB update failed: ${e.message}")
+            }
+
+            // 3. Show popup ONLY for answered calls (duration > 0)
+            //    Unanswered calls are silently logged as "Not Connected" — no popup needed
+            if (duration > 0L) {
+                CallPopupNotifier.show(context, record, calledAtStr)
+                Log.d(TAG, "Popup fired for ${record.name} | ${record.duration}s ✅")
+            } else {
+                Log.d(TAG, "Unanswered call — no popup, logged as Not Connected ✅")
             }
         }
-
-        // Fire popup via CallPopupNotifier — works on ALL Android 8+ including
-        // Android 10+ where direct startActivity() from background is blocked.
-        CallPopupNotifier.show(context, record, calledAtStr)
-        Log.d(TAG, "CallPopupNotifier.show() fired for ${record.name} | ${record.duration}s")
     }
 
     /**
