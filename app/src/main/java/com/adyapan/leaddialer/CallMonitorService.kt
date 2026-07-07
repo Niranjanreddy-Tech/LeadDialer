@@ -218,7 +218,22 @@ class CallMonitorService : Service() {
                 val isOutgoing = callType == CallLog.Calls.OUTGOING_TYPE
                 val isIncoming = callType == CallLog.Calls.INCOMING_TYPE
                 if (!isOutgoing && !isIncoming) return
-                if (duration <= 0L) return
+                // ── Duration=0 race condition fix ──────────────────────────────────
+                // CallLog duration can be 0 right after call ends (OS hasn't written
+                // final duration yet). Instead of skipping popup, calculate duration
+                // from our own callStartTime stored in SharedPrefs.
+                var finalDuration = duration
+                if (finalDuration <= 0L && callEndedAt > 0L) {
+                    val prefs2   = getSharedPreferences(CallManager.PREF_NAME, Context.MODE_PRIVATE)
+                    val startMs  = prefs2.getLong("call_start_time", 0L)
+                    val offhookMs = prefs2.getLong(CallManager.KEY_OFFHOOK_TIME, 0L)
+                    val referenceMs = if (offhookMs > 0L) offhookMs else startMs
+                    if (referenceMs > 0L) {
+                        finalDuration = ((callEndedAt - referenceMs) / 1000L).coerceAtLeast(1L)
+                        Log.d(TAG, "[$source] duration=0 from CallLog — using prefs fallback: ${finalDuration}s")
+                    }
+                }
+                if (finalDuration <= 0L) return  // genuinely 0 (missed/rejected) — skip
                 if (timestamp <= popupShownForTimestamp) return
 
                 // For incoming calls, also check if it was flagged as an incoming lead call
@@ -249,7 +264,7 @@ class CallMonitorService : Service() {
                 val record = CallRecord(
                     phone    = lead.phone,
                     name     = lead.name,
-                    duration = duration,
+                    duration = finalDuration,
                     calledAt = timestamp,
                     status   = "Pending"
                 )
