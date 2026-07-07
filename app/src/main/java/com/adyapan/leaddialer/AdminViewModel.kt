@@ -585,14 +585,18 @@ class AdminViewModel : ViewModel() {
                     userNode.children.forEach { leadNode ->
                         val m = leadNode.value as? Map<*, *> ?: return@forEach
                         total++
-                        val status = m["status"]?.toString()
+                        val status   = m["status"]?.toString()
                         val calledAt = (m["calledAt"] as? Number)?.toLong() ?: 0L
                         val isCalled = calledAt > 0L || (status != null && status != "Pending" && status.isNotBlank())
+
                         if (isCalled) {
-                            if (status == "Interested" || status == "Connected" || status == "Not Interested" || (status?.startsWith("Not Interested") == true)) {
+                            // "Connected" = calls where lead actually responded positively
+                            // NOT counting Not Interested / Busy / Wrong Number etc.
+                            if (status == "Interested" || status == "Connected") {
                                 connected++
                             }
-                            if (status == "Interested" || status == "Connected") {
+                            // "Interested" = subset of connected (very positive)
+                            if (status == "Interested") {
                                 interested++
                             }
                         } else {
