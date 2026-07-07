@@ -481,7 +481,7 @@ class MainActivity : AppCompatActivity(),
 
         val cleanSavedPhone = savedPhone.filter { it.isDigit() }.takeLast(10)
 
-        androidx.lifecycle.lifecycleScope.launch(kotlinx.coroutines.Dispatchers.IO) {
+        lifecycleScope.launch(kotlinx.coroutines.Dispatchers.IO) {
             try {
                 val cursor = contentResolver.query(
                     android.provider.CallLog.Calls.CONTENT_URI,
