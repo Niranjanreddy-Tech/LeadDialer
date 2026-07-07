@@ -52,10 +52,25 @@ object CallManager {
 
         // ── AUTO-LOG: Save preliminary record immediately so this call is
         //    always in history even if popup is dismissed or never shown.
+        //    Wrapped in try-catch: if device storage is full, silently skip
+        //    local save (RTDB via CallViewModel will still capture it).
         CoroutineScope(Dispatchers.IO).launch {
             try {
+                // Skip if device has less than 10MB free storage
+                val stat = android.os.StatFs(context.filesDir.path)
+                val freeBytes = stat.availableBlocksLong * stat.blockSizeLong
+                if (freeBytes < 10 * 1024 * 1024L) { // 10 MB
+                    Log.w(TAG, "AUTO-LOG skipped: low storage (${freeBytes / 1024 / 1024}MB free)")
+                    return@launch
+                }
+
                 val db  = AppDatabase.getInstance(context)
                 val dao = db.callRecordDao()
+
+                // Auto-cleanup: delete records older than 30 days to free storage
+                val cutoff30Days = System.currentTimeMillis() - 30L * 24 * 60 * 60 * 1000
+                dao.deleteOlderThan(cutoff30Days)
+
                 val preliminary = CallRecord(
                     phone    = lead.phone.filter { it.isDigit() },
                     name     = lead.name,
@@ -67,6 +82,7 @@ object CallManager {
                 Log.d(TAG, "AUTO-LOG: preliminary record saved for ${lead.name}")
             } catch (e: Exception) {
                 Log.e(TAG, "AUTO-LOG: failed to save preliminary record: ${e.message}")
+                // Non-fatal — RTDB sync will still capture the final record
             }
         }
     }
