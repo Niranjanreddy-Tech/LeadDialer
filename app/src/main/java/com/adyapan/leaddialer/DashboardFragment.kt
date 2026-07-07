@@ -218,14 +218,14 @@ fun DashboardScreen(
     // ── Inactive Reason Dialog ──────────────────────────────────────
     if (showInactiveDialog) {
         val wordCount = reasonText.trim().split("\\s+".toRegex()).filter { it.isNotEmpty() }.size
-        val canSend   = wordCount >= 3
+        val canSend   = wordCount >= 1
         AlertDialog(
             onDismissRequest = { /* block dismiss — reason is compulsory */ },
             title = { Text("Why are you going inactive?", fontWeight = FontWeight.Bold) },
             text = {
                 Column {
                     Text(
-                        "Please write a reason (min. 3 words). This is required.",
+                        "Please write a reason (min. 1 word). This is required.",
                         fontSize = 13.sp,
                         color = Color(0xFF64748B)
                     )
@@ -241,7 +241,7 @@ fun DashboardScreen(
                     )
                     Spacer(Modifier.height(4.dp))
                     Text(
-                        "$wordCount / 3 words minimum",
+                        "$wordCount word${if (wordCount == 1) "" else "s"} written",
                         fontSize = 11.sp,
                         color = if (canSend) Color(0xFF16A34A) else Color(0xFF94A3B8)
                     )
