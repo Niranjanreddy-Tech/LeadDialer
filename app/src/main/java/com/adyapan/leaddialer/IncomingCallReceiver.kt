@@ -118,9 +118,14 @@ class IncomingCallReceiver : BroadcastReceiver() {
                             .apply()
                         Log.d(TAG, "Outgoing call ended → KEY_ACTUAL_END written, launching popup")
 
-                        //  Directly launch CallPopupActivity so popup ALWAYS appears
-                        // regardless of whether MainActivity is in foreground or not
-                        launchCallPopup(context, prefs, actualEnd)
+                        // ── Wait 2s before reading CallLog ──────────────────────────
+                        // Android OS takes 1-3 seconds to write final DURATION to CallLog
+                        // after IDLE fires. Without this delay, getCallLogDuration() gets
+                        // duration=0 → wrong duration shown in popup.
+                        CoroutineScope(Dispatchers.IO).launch {
+                            kotlinx.coroutines.delay(2000L)
+                            launchCallPopup(context, prefs, actualEnd)
+                        }
 
                     } else {
                         // KEY_CONNECTED = false means either:
