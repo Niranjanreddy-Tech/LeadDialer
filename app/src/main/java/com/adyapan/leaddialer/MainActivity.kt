@@ -446,18 +446,84 @@ class MainActivity : AppCompatActivity(),
     }
 
     private fun checkAndShowCallPopup() {
-        // Only show here if callActive is still true AND receiver hasn't already handled it
-        // (receiver sets callActive=false and clears KEY_PENDING before launching popup)
-        if (!CallManager.callActive) return
+        val prefs     = getSharedPreferences(CallManager.PREF_NAME, Context.MODE_PRIVATE)
+        val isPending = prefs.getBoolean(CallManager.KEY_PENDING, false)
+
+        // ── FIX: callActive resets to false when app is KILLED then reopened ──
+        // KEY_PENDING persists in SharedPrefs across process kills.
+        // Old guard:  if (!callActive) return   ← breaks when app is killed
+        // New guard:  skip ONLY if both are false (receiver already handled it)
+        if (!CallManager.callActive && !isPending) return
 
         val record = CallManager.checkOnResume(this)
-        Log.d("MainActivity", "checkCallPopup (fallback): record=$record")
+        Log.d("MainActivity", "checkCallPopup (fallback): record=$record | callActive=${CallManager.callActive} | isPending=$isPending")
 
         if (record != null) {
             CallManager.callActive = false
             val calledAtStr = SimpleDateFormat("hh:mm a", Locale.getDefault()).format(Date(record.calledAt))
             showCallStatusDialog(record, calledAtStr)
             CalledNumbersCache.clear(this)
+        } else {
+            // ── Catch-all duration fix ───────────────────────────────────────
+            // If popup logic fails but we know a call happened (isPending=true),
+            // at minimum fix the duration=0 in the preliminary record from CallLog.
+            if (isPending) {
+                fixPreliminaryRecordDurationFromCallLog(prefs)
+            }
+        }
+    }
+
+    /** Scan CallLog for any call matching our pending number and update duration=0 records. */
+    private fun fixPreliminaryRecordDurationFromCallLog(prefs: android.content.SharedPreferences) {
+        val savedPhone = prefs.getString("call_phone", "") ?: ""
+        val startTime  = prefs.getLong("call_start_time", 0L)
+        if (savedPhone.isBlank() || startTime == 0L) return
+
+        val cleanSavedPhone = savedPhone.filter { it.isDigit() }.takeLast(10)
+
+        androidx.lifecycle.lifecycleScope.launch(kotlinx.coroutines.Dispatchers.IO) {
+            try {
+                val cursor = contentResolver.query(
+                    android.provider.CallLog.Calls.CONTENT_URI,
+                    arrayOf(
+                        android.provider.CallLog.Calls.NUMBER,
+                        android.provider.CallLog.Calls.DATE,
+                        android.provider.CallLog.Calls.DURATION
+                    ),
+                    "${android.provider.CallLog.Calls.DATE} > ?",
+                    arrayOf((startTime - 30_000L).toString()),
+                    "${android.provider.CallLog.Calls.DATE} DESC LIMIT 10"
+                )
+                cursor?.use {
+                    while (it.moveToNext()) {
+                        val numIdx = it.getColumnIndex(android.provider.CallLog.Calls.NUMBER)
+                        val durIdx = it.getColumnIndex(android.provider.CallLog.Calls.DURATION)
+                        if (numIdx < 0 || durIdx < 0) continue
+                        val logNum  = (it.getString(numIdx) ?: "").filter { c -> c.isDigit() }.takeLast(10)
+                        val dur     = it.getLong(durIdx)
+                        if (logNum != cleanSavedPhone || dur <= 0L) continue
+
+                        // Found matching call with real duration — update Room DB
+                        val dao = AppDatabase.getInstance(applicationContext).callRecordDao()
+                        dao.updateDurationAndStatus(cleanSavedPhone, startTime, dur, "Dialed")
+                        Log.d("MainActivity", "Catch-all fix: updated duration=${dur}s for $savedPhone")
+
+                        // Also push to RTDB
+                        try {
+                            FirestoreSource.saveCallRecord(
+                                CallRecord(phone = savedPhone, name = prefs.getString("call_name","") ?: "",
+                                    duration = dur, calledAt = startTime, status = "Dialed")
+                            )
+                        } catch (_: Exception) {}
+
+                        // Clear pending so it doesn't re-trigger
+                        prefs.edit().putBoolean(CallManager.KEY_PENDING, false).apply()
+                        break
+                    }
+                }
+            } catch (e: Exception) {
+                Log.e("MainActivity", "fixPreliminaryRecordDuration error: ${e.message}")
+            }
         }
     }
 
