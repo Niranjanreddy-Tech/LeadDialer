@@ -118,13 +118,17 @@ class IncomingCallReceiver : BroadcastReceiver() {
                             .apply()
                         Log.d(TAG, "Outgoing call ended → KEY_ACTUAL_END written, launching popup")
 
-                        // ── Wait 2s before reading CallLog ──────────────────────────
-                        // Android OS takes 1-3 seconds to write final DURATION to CallLog
-                        // after IDLE fires. Without this delay, getCallLogDuration() gets
-                        // duration=0 → wrong duration shown in popup.
+                        // Step 1: Show popup IMMEDIATELY (no delay) — like before
                         CoroutineScope(Dispatchers.IO).launch {
-                            kotlinx.coroutines.delay(2000L)
                             launchCallPopup(context, prefs, actualEnd)
+                        }
+
+                        // Step 2: After 3s, silently re-read CallLog and correct DB
+                        // OS takes 1-3s to write final DURATION — this catches it without
+                        // delaying the popup. User sees popup fast + history is accurate.
+                        CoroutineScope(Dispatchers.IO).launch {
+                            kotlinx.coroutines.delay(3000L)
+                            silentlyFixDurationFromCallLog(context, prefs, actualEnd)
                         }
 
                     } else {
@@ -360,6 +364,48 @@ class IncomingCallReceiver : BroadcastReceiver() {
             } else {
                 Log.d(TAG, "Unanswered call — no popup, logged as Not Connected ✅")
             }
+        }
+    }
+
+    /**
+     * Runs 3 seconds after popup fires to silently correct the DB duration.
+     * The OS may not have written CallLog.DURATION yet when popup fired (race condition).
+     * This catches the correct duration and updates DB + Firebase silently.
+     * The popup the user is interacting with is NOT affected.
+     */
+    private fun silentlyFixDurationFromCallLog(
+        context:   Context,
+        prefs:     android.content.SharedPreferences,
+        actualEnd: Long
+    ) {
+        val phone     = prefs.getString("call_phone", "") ?: return
+        val startTime = prefs.getLong("call_start_time", 0L)
+        if (phone.isBlank() || startTime == 0L) return
+
+        val realDuration = getCallLogDuration(context, phone, startTime, actualEnd) ?: return
+        if (realDuration <= 0L) return
+
+        val cleanPhone = phone.filter { it.isDigit() }
+        try {
+            val dao = AppDatabase.getInstance(context).callRecordDao()
+            // Only update if DB still has 0 or shorter duration (don't overwrite employee's status)
+            val existing = kotlinx.coroutines.runBlocking { dao.getByPhoneAndTime(cleanPhone, startTime) }
+            if (existing != null && existing.duration < realDuration) {
+                kotlinx.coroutines.runBlocking {
+                    dao.updateDurationAndStatus(cleanPhone, startTime, realDuration, existing.status)
+                }
+                Log.d(TAG, "Silent fix: duration corrected ${existing.duration}s → ${realDuration}s for $phone")
+                try {
+                    val name = prefs.getString("call_name", "") ?: ""
+                    FirestoreSource.saveCallRecord(
+                        CallRecord(phone = phone, name = name,
+                            duration = realDuration, calledAt = startTime,
+                            status = existing.status)
+                    )
+                } catch (_: Exception) {}
+            }
+        } catch (e: Exception) {
+            Log.w(TAG, "silentlyFixDuration error: ${e.message}")
         }
     }
 

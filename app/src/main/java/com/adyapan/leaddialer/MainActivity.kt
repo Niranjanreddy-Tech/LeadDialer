@@ -415,8 +415,13 @@ class MainActivity : AppCompatActivity(),
         checkAndShowCallPopup()
         syncBottomNavSelection()
 
+        // ── OEM Battery Guide (Vivo/Xiaomi/OPPO/Samsung) — first launch only ──
+        AppStartupHelper.checkAndShowBatteryGuide(this)
+
+        // ── Startup Healer — fix any duration=0 call records from last 48h ──
+        AppStartupHelper.healZeroDurationRecords(this)
+
         // ── Re-show popup if employee hasn't responded to a previous call ────
-        // This runs once per session so we don't spam the popup on every navigation.
         if (!pendingPopupShownThisSession && CallPopupNotifier.hasPending(this)) {
             pendingPopupShownThisSession = true
             CallPopupNotifier.reshowIfPending(this)
