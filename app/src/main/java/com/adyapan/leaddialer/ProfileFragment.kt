@@ -60,34 +60,32 @@ class ProfileFragment : Fragment() {
         return name
     }
 
-    private suspend fun uploadLeaveDocument(uri: Uri, fileName: String): String? {
+    private suspend fun uploadLeaveDocument(uri: Uri, fileName: String): Result<String> {
         return withContext(Dispatchers.IO) {
             try {
-                val context = context ?: return@withContext null
-                val user = FirebaseAuth.getInstance().currentUser ?: return@withContext null
+                val context = context ?: return@withContext Result.failure(Exception("Context is null"))
+                val user = FirebaseAuth.getInstance().currentUser ?: return@withContext Result.failure(Exception("User not authenticated"))
                 val storage = FirebaseStorage.getInstance()
 
                 val inputStream = context.contentResolver.openInputStream(uri)
                 val bytes = inputStream?.readBytes()
                 inputStream?.close()
 
-                if (bytes == null) return@withContext null
+                if (bytes == null) return@withContext Result.failure(Exception("Failed to read file bytes"))
 
                 if (bytes.size > 10 * 1024 * 1024) { // 10MB limit
-                    withContext(Dispatchers.Main) {
-                        Toast.makeText(context, "File size must be under 10MB", Toast.LENGTH_LONG).show()
-                    }
-                    return@withContext null
+                    return@withContext Result.failure(Exception("File size must be under 10MB"))
                 }
 
                 val uniqueName = "leave_${System.currentTimeMillis()}_$fileName"
                 val storageRef = storage.reference.child("leave_documents/${user.uid}/$uniqueName")
                 storageRef.putBytes(bytes).await()
 
-                storageRef.downloadUrl.await().toString()
+                val downloadUrl = storageRef.downloadUrl.await().toString()
+                Result.success(downloadUrl)
             } catch (e: Exception) {
                 e.printStackTrace()
-                null
+                Result.failure(e)
             }
         }
     }
@@ -568,15 +566,16 @@ class ProfileFragment : Fragment() {
                 val uri = selectedDocumentUri
                 if (uri != null) {
                     tvText.text = "Uploading Document..."
-                    val uploadedUrl = uploadLeaveDocument(uri, documentName)
-                    if (uploadedUrl == null) {
-                        Toast.makeText(requireContext(), "Document upload failed. Please try again.", Toast.LENGTH_SHORT).show()
+                    val uploadResult = uploadLeaveDocument(uri, documentName)
+                    if (uploadResult.isFailure) {
+                        val errMsg = uploadResult.exceptionOrNull()?.message ?: "Unknown error"
+                        Toast.makeText(requireContext(), "Upload failed: $errMsg", Toast.LENGTH_LONG).show()
                         btnSubmit.isEnabled = true
                         btnSubmit.text = "Submit Leave Request"
                         progressDialog.dismiss()
                         return@launch
                     }
-                    documentUrl = uploadedUrl
+                    documentUrl = uploadResult.getOrThrow()
                 }
 
                 tvText.text = "Submitting Leave Request..."
