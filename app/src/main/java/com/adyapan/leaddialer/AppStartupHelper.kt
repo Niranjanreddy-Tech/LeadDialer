@@ -38,21 +38,21 @@ object AppStartupHelper {
             manufacturer.contains("vivo") -> Triple(
                 "Vivo",
                 """
-⚠️ Vivo phone pe yeh steps ZAROOR karo:
+⚠️ Please follow these steps for Vivo phones:
 
 1️⃣ Settings → Battery → Background App Management
-   → LeadDialer → "Allow background activity" ✅
+   → LeadDialer → Select "Allow background activity" ✅
 
 2️⃣ Settings → Apps → LeadDialer → Battery
-   → "Unrestricted" select karo ✅
+   → Select "Unrestricted" ✅
 
-3️⃣ iManager → Phone Accelerate → LeadDialer ko
-   whitelist mein daalo ✅
+3️⃣ iManager → Phone Accelerate → Add LeadDialer to
+   the whitelist ✅
 
 4️⃣ Settings → Security → App permissions → Autostart
    → LeadDialer → Enable ✅
 
-Yeh nahi kiya to popup miss hoga aur app slow hoga!
+Failing to do this will cause missed popups and slow app performance!
                 """.trimIndent(),
                 "com.iqoo.secure"
             )
@@ -61,21 +61,21 @@ Yeh nahi kiya to popup miss hoga aur app slow hoga!
             || manufacturer.contains("poco") -> Triple(
                 "Xiaomi / Redmi / POCO",
                 """
-⚠️ Xiaomi phone pe yeh steps ZAROOR karo:
+⚠️ Please follow these steps for Xiaomi phones:
 
 1️⃣ Settings → Battery & Performance → App Battery Saver
-   → LeadDialer → "No restrictions" ✅
+   → LeadDialer → Select "No restrictions" ✅
 
 2️⃣ Security App → Permissions → Autostart
    → LeadDialer → Enable ✅
 
 3️⃣ Settings → Apps → LeadDialer → Battery Saver
-   → "No restrictions" ✅
+   → Select "No restrictions" ✅
 
-4️⃣ Lock Screen (slide up) → LeadDialer ko lock karo
-   taaki recent apps se clear na ho ✅
+4️⃣ Recent Apps screen → Long press LeadDialer and lock it
+   to prevent it from being cleared ✅
 
-Yeh nahi kiya to popup miss hoga!
+Failing to do this will cause missed popups!
                 """.trimIndent(),
                 "com.miui.securitycenter"
             )
@@ -84,18 +84,18 @@ Yeh nahi kiya to popup miss hoga!
             || manufacturer.contains("oneplus") -> Triple(
                 "OPPO / Realme / OnePlus",
                 """
-⚠️ OPPO/Realme phone pe yeh steps ZAROOR karo:
+⚠️ Please follow these steps for OPPO/Realme phones:
 
 1️⃣ Settings → Battery → Background App Management
-   → LeadDialer → "Allow" ✅
+   → LeadDialer → Select "Allow" ✅
 
 2️⃣ Settings → Apps → LeadDialer → Battery
-   → "Allow background activity" ✅
+   → Select "Allow background activity" ✅
 
 3️⃣ Phone Manager → Startup Manager
    → LeadDialer → Enable ✅
 
-Yeh nahi kiya to popup miss hoga!
+Failing to do this will cause missed popups!
                 """.trimIndent(),
                 "com.coloros.phonemanager"
             )
@@ -103,16 +103,16 @@ Yeh nahi kiya to popup miss hoga!
             manufacturer.contains("samsung") -> Triple(
                 "Samsung",
                 """
-⚠️ Samsung phone pe yeh steps karo:
+⚠️ Please follow these steps for Samsung phones:
 
 1️⃣ Settings → Device Care → Battery
    → Background Usage Limits → Never Sleeping Apps
-   → LeadDialer add karo ✅
+   → Add LeadDialer ✅
 
 2️⃣ Settings → Apps → LeadDialer → Battery
-   → "Unrestricted" ✅
+   → Select "Unrestricted" ✅
 
-Yeh karne ke baad app perfectly kaam karega!
+After completing this, the app will work perfectly!
                 """.trimIndent(),
                 null
             )
@@ -126,12 +126,12 @@ Yeh karne ke baad app perfectly kaam karega!
             builder.setTitle("📱 $brand — Important Setup Required!")
             builder.setMessage(steps)
             builder.setCancelable(false)  // Compulsory — cannot dismiss
-            builder.setPositiveButton("✅ Samajh Gaya, Done!") { dialog, _ ->
+            builder.setPositiveButton("✅ I Understand, Done!") { dialog, _ ->
                 prefs.edit().putBoolean(PREF_BATTERY_GUIDE, true).apply()
                 dialog.dismiss()
             }
             if (intentAction != null) {
-                builder.setNeutralButton("⚙️ Settings Kholein") { _, _ ->
+                builder.setNeutralButton("⚙️ Open Settings") { _, _ ->
                     try {
                         val intent = context.packageManager.getLaunchIntentForPackage(intentAction)
                         if (intent != null) {
