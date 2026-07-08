@@ -30,8 +30,10 @@ class LeaveRequestAdapter(
         val statusBar        : View     = itemView.findViewById(R.id.viewStatusBar)
         val tvEmployeeName   : TextView = itemView.findViewById(R.id.tvEmployeeName)
         val tvType           : TextView = itemView.findViewById(R.id.tvLeaveType)
+        val tvSubject        : TextView = itemView.findViewById(R.id.tvLeaveSubject)
         val tvDates          : TextView = itemView.findViewById(R.id.tvLeaveDates)
         val tvReason         : TextView = itemView.findViewById(R.id.tvLeaveReason)
+        val tvRejectionReason: TextView = itemView.findViewById(R.id.tvRejectionReason)
         val tvStatus         : TextView = itemView.findViewById(R.id.tvLeaveStatus)
         val layoutActions    : View     = itemView.findViewById(R.id.layoutAdminActions)
         val btnApprove       : Button   = itemView.findViewById(R.id.btnApproveLeave)
@@ -57,9 +59,17 @@ class LeaveRequestAdapter(
             holder.tvEmployeeName.visibility = View.GONE
         }
 
-        holder.tvType.text   = req.leaveType
-        holder.tvDates.text  = "${req.fromDate}  →  ${req.toDate}"
-        holder.tvReason.text = req.reason
+        holder.tvType.text    = req.leaveType
+        holder.tvSubject.text = "Subject: ${req.subject.ifBlank { "Leave Application" }}"
+        holder.tvDates.text   = "${req.fromDate}  →  ${req.toDate}"
+        holder.tvReason.text  = "Reason: ${req.reason}"
+
+        if (req.status == "Rejected" && !req.rejectionReason.isNullOrBlank()) {
+            holder.tvRejectionReason.visibility = View.VISIBLE
+            holder.tvRejectionReason.text = "Rejection Reason: ${req.rejectionReason}"
+        } else {
+            holder.tvRejectionReason.visibility = View.GONE
+        }
 
         if (!req.documentUrl.isNullOrBlank()) {
             holder.layoutAttachment.visibility = View.VISIBLE

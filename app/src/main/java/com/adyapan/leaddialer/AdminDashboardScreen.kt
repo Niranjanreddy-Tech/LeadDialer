@@ -217,10 +217,49 @@ fun AdminDashboardScreen(
                         }
                     },
                     onReject = { leave ->
-                        scope.launch {
-                            val ok = FirestoreSource.updateLeaveStatus(leave.id, "Rejected")
-                            if (ok) Toast.makeText(context, "Leave rejected", Toast.LENGTH_SHORT).show()
+                        val builder = android.app.AlertDialog.Builder(context)
+                        builder.setTitle("Reject Leave Request")
+                        builder.setMessage("Please enter the reason for rejection:")
+
+                        val input = android.widget.EditText(context).apply {
+                            hint = "Enter reason here..."
+                            // Add a little padding to the EditText
+                            setPadding(50, 30, 50, 30)
                         }
+                        builder.setView(input)
+
+                        builder.setPositiveButton("Reject") { dialog, _ ->
+                            val reason = input.text.toString().trim()
+                            if (reason.isEmpty()) {
+                                Toast.makeText(context, "Rejection reason cannot be empty", Toast.LENGTH_SHORT).show()
+                                return@setPositiveButton
+                            }
+                            scope.launch {
+                                val ok = FirestoreSource.updateLeaveStatus(leave.id, "Rejected", reason)
+                                if (ok) {
+                                    Toast.makeText(context, "Leave rejected", Toast.LENGTH_SHORT).show()
+                                    if (leave.employeeEmail.isNotBlank()) {
+                                        try {
+                                            SheetsSync.sendLeaveStatusEmail(
+                                                empEmail  = leave.employeeEmail,
+                                                empName   = leave.employeeName,
+                                                leaveType = leave.leaveType,
+                                                fromDate  = leave.fromDate,
+                                                toDate    = leave.toDate,
+                                                newStatus = "Rejected (Reason: $reason)"
+                                            )
+                                        } catch (_: Exception) {}
+                                    }
+                                } else {
+                                    Toast.makeText(context, "Failed to update status", Toast.LENGTH_SHORT).show()
+                                }
+                            }
+                            dialog.dismiss()
+                        }
+                        builder.setNegativeButton("Cancel") { dialog, _ ->
+                            dialog.cancel()
+                        }
+                        builder.show()
                     }
                 )
             }

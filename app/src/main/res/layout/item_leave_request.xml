@@ -62,6 +62,18 @@
                     android:textStyle="bold"
                     android:fontFamily="@font/poppins_semibold"/>
 
+                <!-- Subject of Leave Application -->
+                <TextView
+                    android:id="@+id/tvLeaveSubject"
+                    android:layout_width="wrap_content"
+                    android:layout_height="wrap_content"
+                    android:textColor="#FF6A00"
+                    android:textSize="13sp"
+                    android:textStyle="bold"
+                    android:layout_marginTop="2dp"
+                    android:fontFamily="@font/poppins_semibold"
+                    android:text="Subject: Sick Leave Application"/>
+
                 <TextView
                     android:id="@+id/tvLeaveDates"
                     android:layout_width="wrap_content"
@@ -79,6 +91,19 @@
                     android:textSize="12sp"
                     android:layout_marginTop="4dp"
                     android:fontFamily="@font/poppins_regular"/>
+
+                <!-- Rejection Reason -->
+                <TextView
+                    android:id="@+id/tvRejectionReason"
+                    android:layout_width="wrap_content"
+                    android:layout_height="wrap_content"
+                    android:textColor="#E74C3C"
+                    android:textSize="12sp"
+                    android:textStyle="bold"
+                    android:layout_marginTop="6dp"
+                    android:fontFamily="@font/poppins_semibold"
+                    android:visibility="gone"
+                    android:text="Rejection Reason: ..."/>
 
                 <!-- Attached Document Link -->
                 <LinearLayout

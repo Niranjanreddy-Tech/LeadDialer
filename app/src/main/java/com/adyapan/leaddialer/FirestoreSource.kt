@@ -1024,17 +1024,19 @@ object FirestoreSource {
         }
         return try {
             val data = hashMapOf(
-                "uid"           to uid,
-                "employeeName"  to request.employeeName,
-                "employeeEmail" to request.employeeEmail,
-                "leaveType"     to request.leaveType,
-                "fromDate"      to request.fromDate,
-                "toDate"        to request.toDate,
-                "reason"        to request.reason,
-                "status"        to "Pending",
-                "documentUrl"   to request.documentUrl,
-                "documentName"  to request.documentName,
-                "appliedAt"     to FieldValue.serverTimestamp()
+                "uid"             to uid,
+                "employeeName"    to request.employeeName,
+                "employeeEmail"   to request.employeeEmail,
+                "leaveType"       to request.leaveType,
+                "fromDate"        to request.fromDate,
+                "toDate"          to request.toDate,
+                "subject"         to request.subject,
+                "reason"          to request.reason,
+                "rejectionReason" to "",
+                "status"          to "Pending",
+                "documentUrl"     to request.documentUrl,
+                "documentName"    to request.documentName,
+                "appliedAt"       to FieldValue.serverTimestamp()
             )
             val docRef = leavesCol.add(data).await()
             Log.d(TAG, "saveLeaveRequest OK: ${docRef.id}")
@@ -1084,13 +1086,16 @@ object FirestoreSource {
      * @param leaveId Firestore document ID
      * @param newStatus "Approved" or "Rejected"
      */
-    suspend fun updateLeaveStatus(leaveId: String, newStatus: String): Boolean {
+    suspend fun updateLeaveStatus(leaveId: String, newStatus: String, rejectionReason: String = ""): Boolean {
         return try {
-            leavesCol.document(leaveId)
-                .update(
-                    "status",     newStatus,
-                    "reviewedAt", FieldValue.serverTimestamp()
-                ).await()
+            val updates = hashMapOf<String, Any>(
+                "status"     to newStatus,
+                "reviewedAt" to FieldValue.serverTimestamp()
+            )
+            if (newStatus == "Rejected" && rejectionReason.isNotBlank()) {
+                updates["rejectionReason"] = rejectionReason
+            }
+            leavesCol.document(leaveId).update(updates).await()
             Log.d(TAG, "updateLeaveStatus OK: $leaveId → $newStatus")
             true
         } catch (e: Exception) {
@@ -1144,18 +1149,20 @@ object FirestoreSource {
             val requests = snapshot?.documents?.mapNotNull { doc ->
                 runCatching {
                     LeaveRequest(
-                        id            = doc.id,
-                        uid           = doc.getString("uid")           ?: "",
-                        employeeName  = doc.getString("employeeName")  ?: "",
-                        employeeEmail = doc.getString("employeeEmail") ?: "",
-                        leaveType     = doc.getString("leaveType")     ?: "",
-                        fromDate      = doc.getString("fromDate")      ?: "",
-                        toDate        = doc.getString("toDate")        ?: "",
-                        reason        = doc.getString("reason")        ?: "",
-                        status        = doc.getString("status")        ?: "Pending",
-                        appliedAt     = doc.getTimestamp("appliedAt")?.toDate()?.time ?: 0L,
-                        documentUrl   = doc.getString("documentUrl")   ?: "",
-                        documentName  = doc.getString("documentName")  ?: ""
+                        id              = doc.id,
+                        uid             = doc.getString("uid")             ?: "",
+                        employeeName    = doc.getString("employeeName")    ?: "",
+                        employeeEmail   = doc.getString("employeeEmail")   ?: "",
+                        leaveType       = doc.getString("leaveType")       ?: "",
+                        fromDate        = doc.getString("fromDate")        ?: "",
+                        toDate          = doc.getString("toDate")          ?: "",
+                        subject         = doc.getString("subject")         ?: "",
+                        reason          = doc.getString("reason")          ?: "",
+                        rejectionReason = doc.getString("rejectionReason") ?: "",
+                        status          = doc.getString("status")          ?: "Pending",
+                        appliedAt       = doc.getTimestamp("appliedAt")?.toDate()?.time ?: 0L,
+                        documentUrl     = doc.getString("documentUrl")     ?: "",
+                        documentName    = doc.getString("documentName")    ?: ""
                     )
                 }.getOrNull()
             } ?: emptyList()

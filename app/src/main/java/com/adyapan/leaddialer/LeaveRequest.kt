@@ -9,6 +9,8 @@ data class LeaveRequest(
     val fromDate: String = "",
     val toDate: String = "",
     val reason: String = "",
+    val subject: String = "",
+    val rejectionReason: String = "",
     val status: String = "Pending",
     val appliedAt: Long = 0L,
     val documentUrl: String = "",

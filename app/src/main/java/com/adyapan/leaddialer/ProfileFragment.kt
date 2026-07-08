@@ -432,6 +432,7 @@ class ProfileFragment : Fragment() {
             dp.show()
         }
 
+        val etSubject = view.findViewById<EditText>(R.id.etLeaveSubject)
         val etReason = view.findViewById<EditText>(R.id.etLeaveReason)
 
         // ── Submit ────────────────────────────────────────────────────
@@ -501,6 +502,7 @@ class ProfileFragment : Fragment() {
 
             val fromDate   = tvFrom.text.toString()
             val toDate     = tvTo.text.toString()
+            val subject    = etSubject.text.toString().trim()
             val reason     = etReason.text.toString().trim()
 
             // Get selected Team Leader email if any
@@ -521,6 +523,10 @@ class ProfileFragment : Fragment() {
             }
             if (!toSelected) {
                 Toast.makeText(requireContext(), "Please select To date", Toast.LENGTH_SHORT).show()
+                return@setOnClickListener
+            }
+            if (subject.isEmpty()) {
+                Toast.makeText(requireContext(), "Please enter a subject", Toast.LENGTH_SHORT).show()
                 return@setOnClickListener
             }
             if (reason.isEmpty()) {
@@ -582,6 +588,7 @@ class ProfileFragment : Fragment() {
                     leaveType     = leaveType,
                     fromDate      = fromDate,
                     toDate        = toDate,
+                    subject       = subject,
                     reason        = reason,
                     status        = "Pending",
                     appliedAt     = System.currentTimeMillis(),

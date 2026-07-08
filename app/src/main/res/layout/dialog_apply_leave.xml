@@ -128,11 +128,35 @@
                 android:alpha="0.5"/>
         </LinearLayout>
 
+        <!-- Subject -->
+        <TextView
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:text="Subject"
+            android:textColor="#7A8B99"
+            android:textSize="12sp"
+            android:layout_marginBottom="6dp"/>
+
+        <EditText
+            android:id="@+id/etLeaveSubject"
+            android:layout_width="match_parent"
+            android:layout_height="52dp"
+            android:background="@drawable/bg_input_field"
+            android:hint="e.g., Sick Leave / Urgent Work"
+            android:textColorHint="#AABBCC"
+            android:textColor="#2A2A35"
+            android:textSize="14sp"
+            android:paddingStart="14dp"
+            android:paddingEnd="14dp"
+            android:inputType="textEmailSubject"
+            android:singleLine="true"
+            android:layout_marginBottom="16dp"/>
+
         <!-- Reason -->
         <TextView
             android:layout_width="wrap_content"
             android:layout_height="wrap_content"
-            android:text="Reason for Leave"
+            android:text="Reason for Leave (Body)"
             android:textColor="#7A8B99"
             android:textSize="12sp"
             android:layout_marginBottom="6dp"/>

@@ -125,24 +125,60 @@ class AdminEmployeeLeavesActivity : AppCompatActivity() {
     }
 
     private fun updateStatus(req: LeaveRequest, newStatus: String) {
+        if (newStatus == "Rejected") {
+            // Show alert dialog to ask for rejection reason
+            val builder = android.app.AlertDialog.Builder(this)
+            builder.setTitle("Reject Leave Request")
+            builder.setMessage("Please enter the reason for rejection:")
+
+            val input = android.widget.EditText(this).apply {
+                hint = "Enter reason here..."
+                setPadding(40, 20, 40, 20)
+            }
+            builder.setView(input)
+
+            builder.setPositiveButton("Reject") { dialog, _ ->
+                val reason = input.text.toString().trim()
+                if (reason.isEmpty()) {
+                    Toast.makeText(this, "Rejection reason cannot be empty", Toast.LENGTH_SHORT).show()
+                    return@setPositiveButton
+                }
+                dialog.dismiss()
+                performStatusUpdate(req, "Rejected", reason)
+            }
+            builder.setNegativeButton("Cancel") { dialog, _ ->
+                dialog.cancel()
+            }
+            builder.show()
+        } else {
+            performStatusUpdate(req, "Approved")
+        }
+    }
+
+    private fun performStatusUpdate(req: LeaveRequest, newStatus: String, rejectionReason: String = "") {
         lifecycleScope.launch {
-            val ok = FirestoreSource.updateLeaveStatus(req.id, newStatus)
+            val ok = FirestoreSource.updateLeaveStatus(req.id, newStatus, rejectionReason)
             if (ok) {
-                val emoji = if (newStatus == "Approved") "" else ""
+                val statusText = if (newStatus == "Approved") "Approved" else "Rejected"
                 Toast.makeText(
                     this@AdminEmployeeLeavesActivity,
-                    "$emoji Leave ${newStatus.lowercase()} for ${req.employeeName}",
+                    "Leave $statusText for ${req.employeeName}",
                     Toast.LENGTH_SHORT
                 ).show()
 
                 if (req.employeeEmail.isNotBlank()) {
+                    val emailStatusText = if (newStatus == "Rejected" && rejectionReason.isNotBlank()) {
+                        "Rejected (Reason: $rejectionReason)"
+                    } else {
+                        newStatus
+                    }
                     SheetsSync.sendLeaveStatusEmail(
                         empEmail  = req.employeeEmail,
                         empName   = req.employeeName,
                         leaveType = req.leaveType,
                         fromDate  = req.fromDate,
                         toDate    = req.toDate,
-                        newStatus = newStatus
+                        newStatus = emailStatusText
                     )
                 }
             } else {
