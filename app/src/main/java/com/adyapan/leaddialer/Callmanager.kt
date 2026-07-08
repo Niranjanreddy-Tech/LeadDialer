@@ -80,6 +80,14 @@ object CallManager {
                 )
                 dao.insert(preliminary)
                 Log.d(TAG, "AUTO-LOG: preliminary record saved for ${lead.name}")
+
+                // ── SCHEDULE HEAL WORKER ─────────────────────────────────────────
+                // WorkManager runs 5 min later EVEN IF APP IS KILLED (Vivo/OPPO safe).
+                // If IncomingCallReceiver already fixed duration → worker does nothing.
+                // If IncomingCallReceiver was killed → worker fixes duration=0 from CallLog.
+                // Guarantees founder NEVER sees duration=0 in admin portal.
+                CallDurationHealWorker.schedule(context, lead.phone, lead.name, startTime)
+
             } catch (e: Exception) {
                 Log.e(TAG, "AUTO-LOG: failed to save preliminary record: ${e.message}")
                 // Non-fatal — RTDB sync will still capture the final record
