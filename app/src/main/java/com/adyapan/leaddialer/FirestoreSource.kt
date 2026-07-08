@@ -1045,18 +1045,26 @@ object FirestoreSource {
             // Run in background — don't block the leave apply response
             CoroutineScope(Dispatchers.IO).launch {
                 try {
+                    Log.d(TAG, "Leave FCM: Starting notification process")
                     // 1. Get all admin UIDs from "admins" collection
                     val adminSnap = db.collection("admins").get().await()
                     val adminUids = adminSnap.documents.map { it.id }
+                    Log.d(TAG, "Leave FCM: Found ${adminUids.size} admins: $adminUids")
 
                     // 2. For each admin, get their FCM token from "users" collection
                     for (adminUid in adminUids) {
                         try {
                             val userDoc = db.collection("users").document(adminUid).get().await()
                             val token   = userDoc.getString("fcmToken")?.takeIf { it.isNotBlank() }
-                                        ?: continue
+                            
+                            if (token == null) {
+                                Log.w(TAG, "Leave FCM: Token for admin $adminUid is null or empty!")
+                                continue
+                            }
+                            Log.d(TAG, "Leave FCM: Found token for admin $adminUid: $token")
 
                             // 3. Send FCM notification via GAS
+                            Log.d(TAG, "Leave FCM: Sending request to GAS for admin $adminUid")
                             GasNotificationSender.sendNotification(
                                 context  = context,
                                 token    = token,
@@ -1064,13 +1072,13 @@ object FirestoreSource {
                                 body     = "${request.employeeName} has applied for ${request.leaveType} " +
                                            "(${request.fromDate} to ${request.toDate})"
                             )
-                            Log.d(TAG, "Leave notification sent to admin: $adminUid")
+                            Log.d(TAG, "Leave FCM: notification call completed for admin: $adminUid")
                         } catch (e: Exception) {
-                            Log.w(TAG, "Failed to notify admin $adminUid: ${e.message}")
+                            Log.w(TAG, "Leave FCM: Failed to notify admin $adminUid: ${e.message}")
                         }
                     }
                 } catch (e: Exception) {
-                    Log.w(TAG, "Leave admin notification batch failed: ${e.message}")
+                    Log.w(TAG, "Leave FCM: Leave admin notification batch failed: ${e.message}")
                 }
             }
 
