@@ -369,9 +369,7 @@ class IncomingCallReceiver : BroadcastReceiver() {
 
     /**
      * Runs 3 seconds after popup fires to silently correct the DB duration.
-     * The OS may not have written CallLog.DURATION yet when popup fired (race condition).
-     * This catches the correct duration and updates DB + Firebase silently.
-     * The popup the user is interacting with is NOT affected.
+     * NEVER uses runBlocking — fully async to prevent ANR crashes.
      */
     private fun silentlyFixDurationFromCallLog(
         context:   Context,
@@ -386,28 +384,29 @@ class IncomingCallReceiver : BroadcastReceiver() {
         if (realDuration <= 0L) return
 
         val cleanPhone = phone.filter { it.isDigit() }
-        try {
-            val dao = AppDatabase.getInstance(context).callRecordDao()
-            // Only update if DB still has 0 or shorter duration (don't overwrite employee's status)
-            val existing = kotlinx.coroutines.runBlocking { dao.getByPhoneAndTime(cleanPhone, startTime) }
-            if (existing != null && existing.duration < realDuration) {
-                kotlinx.coroutines.runBlocking {
+
+        // Fully async — NEVER blocks any thread
+        CoroutineScope(Dispatchers.IO).launch {
+            try {
+                val dao      = AppDatabase.getInstance(context).callRecordDao()
+                val existing = dao.getByPhoneAndTime(cleanPhone, startTime)
+
+                if (existing != null && existing.duration < realDuration) {
                     dao.updateDurationAndStatus(cleanPhone, startTime, realDuration, existing.status)
-                }
-                Log.d(TAG, "Silent fix: duration corrected ${existing.duration}s → ${realDuration}s for $phone")
-                try {
-                    val name = prefs.getString("call_name", "") ?: ""
-                    kotlinx.coroutines.runBlocking {
+                    Log.d(TAG, "Silent fix: ${existing.duration}s → ${realDuration}s for $phone ✅")
+
+                    try {
+                        val name = prefs.getString("call_name", "") ?: ""
                         FirestoreSource.saveCallRecord(
                             CallRecord(phone = phone, name = name,
                                 duration = realDuration, calledAt = startTime,
-                                status = existing.status)
+                                status   = existing.status)
                         )
-                    }
-                } catch (_: Exception) {}
+                    } catch (_: Exception) {}
+                }
+            } catch (e: Exception) {
+                Log.w(TAG, "silentlyFixDuration error: ${e.message}")
             }
-        } catch (e: Exception) {
-            Log.w(TAG, "silentlyFixDuration error: ${e.message}")
         }
     }
 
