@@ -397,11 +397,13 @@ class IncomingCallReceiver : BroadcastReceiver() {
                 Log.d(TAG, "Silent fix: duration corrected ${existing.duration}s → ${realDuration}s for $phone")
                 try {
                     val name = prefs.getString("call_name", "") ?: ""
-                    FirestoreSource.saveCallRecord(
-                        CallRecord(phone = phone, name = name,
-                            duration = realDuration, calledAt = startTime,
-                            status = existing.status)
-                    )
+                    kotlinx.coroutines.runBlocking {
+                        FirestoreSource.saveCallRecord(
+                            CallRecord(phone = phone, name = name,
+                                duration = realDuration, calledAt = startTime,
+                                status = existing.status)
+                        )
+                    }
                 } catch (_: Exception) {}
             }
         } catch (e: Exception) {
