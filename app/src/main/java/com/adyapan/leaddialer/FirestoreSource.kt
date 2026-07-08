@@ -1012,7 +1012,7 @@ object FirestoreSource {
     // ─── Leave Requests ────────────────────────────────────────────────────────
 
     /** Save a new leave request to Firestore. Returns the generated document ID or null on failure. */
-    suspend fun saveLeaveRequest(request: LeaveRequest): String? {
+    suspend fun saveLeaveRequest(context: Context, request: LeaveRequest): String? {
         val uid = currentUid()
         if (uid == null) {
             Log.e(TAG, "saveLeaveRequest: user not authenticated")
@@ -1034,6 +1034,40 @@ object FirestoreSource {
             )
             val docRef = leavesCol.add(data).await()
             Log.d(TAG, "saveLeaveRequest OK: ${docRef.id}")
+
+            // ── Notify ALL admins via FCM ────────────────────────────────────────
+            // Run in background — don't block the leave apply response
+            CoroutineScope(Dispatchers.IO).launch {
+                try {
+                    // 1. Get all admin UIDs from "admins" collection
+                    val adminSnap = db.collection("admins").get().await()
+                    val adminUids = adminSnap.documents.map { it.id }
+
+                    // 2. For each admin, get their FCM token from "users" collection
+                    for (adminUid in adminUids) {
+                        try {
+                            val userDoc = db.collection("users").document(adminUid).get().await()
+                            val token   = userDoc.getString("fcmToken")?.takeIf { it.isNotBlank() }
+                                        ?: continue
+
+                            // 3. Send FCM notification via GAS
+                            GasNotificationSender.sendNotification(
+                                context  = context,
+                                token    = token,
+                                title    = "🗓️ New Leave Request",
+                                body     = "${request.employeeName} ne ${request.leaveType} ke liye " +
+                                           "leave apply ki hai (${request.fromDate} - ${request.toDate})"
+                            )
+                            Log.d(TAG, "Leave notification sent to admin: $adminUid")
+                        } catch (e: Exception) {
+                            Log.w(TAG, "Failed to notify admin $adminUid: ${e.message}")
+                        }
+                    }
+                } catch (e: Exception) {
+                    Log.w(TAG, "Leave admin notification batch failed: ${e.message}")
+                }
+            }
+
             docRef.id
         } catch (e: Exception) {
             Log.e(TAG, "saveLeaveRequest FAILED: ${e.javaClass.simpleName} — ${e.message}")

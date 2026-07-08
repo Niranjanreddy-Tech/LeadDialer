@@ -589,7 +589,7 @@ class ProfileFragment : Fragment() {
                     documentName  = documentName
                 )
 
-                val docId = FirestoreSource.saveLeaveRequest(leaveRequest)
+                val docId = FirestoreSource.saveLeaveRequest(requireContext(), leaveRequest)
                 if (docId != null) {
 
                     // ━━ Try to auto-send via GAS backend first ━━━━━━━━━━━━━━━━━━━━━
