@@ -1059,8 +1059,8 @@ object FirestoreSource {
                                 context  = context,
                                 token    = token,
                                 title    = "🗓️ New Leave Request",
-                                body     = "${request.employeeName} ne ${request.leaveType} ke liye " +
-                                           "leave apply ki hai (${request.fromDate} - ${request.toDate})"
+                                body     = "${request.employeeName} has applied for ${request.leaveType} " +
+                                           "(${request.fromDate} to ${request.toDate})"
                             )
                             Log.d(TAG, "Leave notification sent to admin: $adminUid")
                         } catch (e: Exception) {
