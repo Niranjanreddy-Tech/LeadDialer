@@ -22,7 +22,7 @@ import kotlinx.coroutines.launch
 object AppStartupHelper {
 
     private const val TAG = "AppStartupHelper"
-    private const val PREF_BATTERY_GUIDE = "battery_guide_shown_v2"
+    private const val PREF_BATTERY_GUIDE = "battery_guide_shown_v3"
 
     // ── 1. OEM Battery Optimization Guide ────────────────────────────────────
 
@@ -32,127 +32,155 @@ object AppStartupHelper {
         if (alreadyShown) return
 
         val manufacturer = Build.MANUFACTURER.lowercase()
-        val model        = Build.MODEL.lowercase()
 
-        val (brand, steps, intentAction) = when {
-            manufacturer.contains("vivo") -> Triple(
+        val (brand, steps) = when {
+            manufacturer.contains("vivo") -> Pair(
                 "Vivo",
                 """
-⚠️ Please follow these steps for Vivo phones:
+⚠️ LeadDialer needs background permission to work properly.
 
-1️⃣ Settings → Battery → Background App Management
-   → LeadDialer → Select "Allow background activity" ✅
+Please follow ONE of these methods based on your phone:
 
-2️⃣ Settings → Apps → LeadDialer → Battery
+── METHOD 1 (Funtouch OS 12 and above) ──
+1. Settings → Battery → select "LeadDialer"
+   → Set to "No restrictions" ✅
+
+2. Settings → Apps → LeadDialer → Battery
    → Select "Unrestricted" ✅
 
-3️⃣ iManager → Phone Accelerate → Add LeadDialer to
-   the whitelist ✅
+3. Settings → Privacy → Special App Access
+   → Battery Optimization → All Apps
+   → Find "LeadDialer" → Select "Don't optimize" ✅
 
-4️⃣ Settings → Security → App permissions → Autostart
-   → LeadDialer → Enable ✅
+── METHOD 2 (Older Vivo / iManager) ──
+1. iManager App → Phone Accelerate → Whitelist
+   → Add LeadDialer ✅
 
-Failing to do this will cause missed popups and slow app performance!
-                """.trimIndent(),
-                "com.iqoo.secure"
+2. Settings → More Settings → Application Management
+   → LeadDialer → Autostart → Enable ✅
+
+── METHOD 3 (Works on ALL Vivo models) ──
+1. Settings → search "Battery Optimization"
+   → Find LeadDialer → Don't Optimize ✅
+
+Without this, notifications and call logs may be missed!
+                """.trimIndent()
             )
 
             manufacturer.contains("xiaomi") || manufacturer.contains("redmi")
-            || manufacturer.contains("poco") -> Triple(
+            || manufacturer.contains("poco") -> Pair(
                 "Xiaomi / Redmi / POCO",
                 """
-⚠️ Please follow these steps for Xiaomi phones:
+⚠️ LeadDialer needs background permission to work properly.
 
-1️⃣ Settings → Battery & Performance → App Battery Saver
+1. Settings → Battery & Performance → App Battery Saver
    → LeadDialer → Select "No restrictions" ✅
 
-2️⃣ Security App → Permissions → Autostart
+2. Security App → Permissions → Autostart
    → LeadDialer → Enable ✅
 
-3️⃣ Settings → Apps → LeadDialer → Battery Saver
+3. Settings → Apps → LeadDialer → Battery Saver
    → Select "No restrictions" ✅
 
-4️⃣ Recent Apps screen → Long press LeadDialer and lock it
-   to prevent it from being cleared ✅
+4. Recent Apps → Long press LeadDialer → Lock it ✅
 
-Failing to do this will cause missed popups!
-                """.trimIndent(),
-                "com.miui.securitycenter"
+Without this, notifications and call logs may be missed!
+                """.trimIndent()
             )
 
             manufacturer.contains("oppo") || manufacturer.contains("realme")
-            || manufacturer.contains("oneplus") -> Triple(
+            || manufacturer.contains("oneplus") -> Pair(
                 "OPPO / Realme / OnePlus",
                 """
-⚠️ Please follow these steps for OPPO/Realme phones:
+⚠️ LeadDialer needs background permission to work properly.
 
-1️⃣ Settings → Battery → Background App Management
+1. Settings → Battery → Background App Management
    → LeadDialer → Select "Allow" ✅
 
-2️⃣ Settings → Apps → LeadDialer → Battery
+2. Settings → Apps → LeadDialer → Battery
    → Select "Allow background activity" ✅
 
-3️⃣ Phone Manager → Startup Manager
+3. Phone Manager → Startup Manager
    → LeadDialer → Enable ✅
 
-Failing to do this will cause missed popups!
-                """.trimIndent(),
-                "com.coloros.phonemanager"
+Without this, notifications and call logs may be missed!
+                """.trimIndent()
             )
 
-            manufacturer.contains("samsung") -> Triple(
+            manufacturer.contains("samsung") -> Pair(
                 "Samsung",
                 """
-⚠️ Please follow these steps for Samsung phones:
+⚠️ LeadDialer needs background permission to work properly.
 
-1️⃣ Settings → Device Care → Battery
+1. Settings → Device Care → Battery
    → Background Usage Limits → Never Sleeping Apps
    → Add LeadDialer ✅
 
-2️⃣ Settings → Apps → LeadDialer → Battery
+2. Settings → Apps → LeadDialer → Battery
    → Select "Unrestricted" ✅
 
-After completing this, the app will work perfectly!
-                """.trimIndent(),
-                null
+Without this, notifications and call logs may be missed!
+                """.trimIndent()
             )
 
             else -> return  // Other brands — no guide needed
         }
 
-        // Show compulsory dialog (cannot dismiss without pressing OK)
+        // Show dialog — "Done" marks complete, "Later" reminds next launch, "Open Settings" opens battery page
         try {
             val builder = AlertDialog.Builder(context, android.R.style.Theme_Material_Dialog_Alert)
             builder.setTitle("📱 $brand — Important Setup Required!")
             builder.setMessage(steps)
-            builder.setCancelable(false)  // Compulsory — cannot dismiss
-            builder.setPositiveButton("✅ I Understand, Done!") { dialog, _ ->
+            builder.setCancelable(false)  // Cannot swipe dismiss
+
+            // Primary: Mark done permanently
+            builder.setPositiveButton("✅ Done, I Have Set It!") { dialog, _ ->
                 prefs.edit().putBoolean(PREF_BATTERY_GUIDE, true).apply()
                 dialog.dismiss()
             }
-            if (intentAction != null) {
-                builder.setNeutralButton("⚙️ Open Settings") { _, _ ->
-                    try {
-                        val intent = context.packageManager.getLaunchIntentForPackage(intentAction)
-                        if (intent != null) {
-                            intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-                            context.startActivity(intent)
-                        } else {
-                            // Fallback: open app settings
-                            val fallback = Intent(android.provider.Settings.ACTION_APPLICATION_DETAILS_SETTINGS)
-                            fallback.data = Uri.parse("package:${context.packageName}")
-                            fallback.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-                            context.startActivity(fallback)
-                        }
-                    } catch (_: Exception) {}
-                }
+
+            // Secondary: Open battery optimization settings (works on ALL Android/Vivo models)
+            builder.setNeutralButton("⚙️ Open Battery Settings") { _, _ ->
+                openBatterySettings(context)
             }
-            val dialog = builder.create()
-            dialog.show()
+
+            // Negative: Remind again next launch (does NOT mark as shown)
+            builder.setNegativeButton("🔔 Remind Me Later") { dialog, _ ->
+                dialog.dismiss()
+                // NOT saving to prefs — dialog will show again on next app launch
+            }
+
+            builder.create().show()
         } catch (e: Exception) {
             Log.e(TAG, "Could not show battery guide: ${e.message}")
-            // Mark as shown so it doesn't retry forever
             prefs.edit().putBoolean(PREF_BATTERY_GUIDE, true).apply()
+        }
+    }
+
+    /**
+     * Opens battery optimization settings.
+     * Uses Android standard ACTION_REQUEST_IGNORE_BATTERY_OPTIMIZATIONS
+     * which works on ALL Vivo models regardless of Funtouch OS version.
+     */
+    private fun openBatterySettings(context: Context) {
+        try {
+            val intent = Intent(android.provider.Settings.ACTION_REQUEST_IGNORE_BATTERY_OPTIMIZATIONS)
+            intent.data = Uri.parse("package:${context.packageName}")
+            intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+            context.startActivity(intent)
+        } catch (_: Exception) {
+            try {
+                val intent = Intent(android.provider.Settings.ACTION_IGNORE_BATTERY_OPTIMIZATION_SETTINGS)
+                intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                context.startActivity(intent)
+            } catch (_: Exception) {
+                try {
+                    val intent = Intent(android.provider.Settings.ACTION_APPLICATION_DETAILS_SETTINGS)
+                    intent.data = Uri.parse("package:${context.packageName}")
+                    intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                    context.startActivity(intent)
+                } catch (_: Exception) {}
+            }
         }
     }
 
