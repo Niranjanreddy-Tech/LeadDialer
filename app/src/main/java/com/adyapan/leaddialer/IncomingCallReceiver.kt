@@ -13,21 +13,6 @@ import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
 
-/**
- * Handles both:
- *  1. Outgoing call state tracking (OFFHOOK → IDLE = real call ended → show popup)
- *  2. Incoming call lead lookup (show notification if caller is a known lead)
- *
- * Dual-SIM safe strategy:
- *  - KEY_PENDING (written by CallManager.onCallInitiated) is the AUTHORITATIVE flag
- *    that a call was launched from THIS app.
- *  - Some OEM dual-SIM phones (Xiaomi, Samsung, Realme) fire RINGING briefly BEFORE
- *    OFFHOOK even for outgoing calls (SIM picker causes this). We cannot rely on
- *    `wasRinging` alone to distinguish incoming vs outgoing.
- *  - Rule: if KEY_PENDING == true at OFFHOOK time → it is OUR outgoing call, period.
- *  - wasRinging is only used to suppress popup for pure incoming calls where
- *    KEY_PENDING was never set.
- */
 class IncomingCallReceiver : BroadcastReceiver() {
 
     companion object {
@@ -332,37 +317,56 @@ class IncomingCallReceiver : BroadcastReceiver() {
             status    = autoStatus
         )
 
-        // ── AUTO-LOG + POPUP: Sequential — DB saved BEFORE popup fires ────────────
-        // CRITICAL: DB update runs FIRST, popup fires AFTER.
-        // Old code: DB update (async) || popup (async) → race condition
-        //           Employee skips popup before DB update finishes → duration=0 ❌
-        // New code: DB update (await) → popup → employee skips → duration already saved ✅
+        // ── GUARANTEED SAVE: Record saved BEFORE popup — popup is just for status selection ──
+        // OUTGOING (from app): preliminary record exists → updateDurationAndStatus updates it ✅
+        // INCOMING / MANUAL:   no preliminary record    → update affects 0 rows → insert fresh ✅
+        // Popup not shown:     record already in DB     → WorkManager verifies duration at +1min ✅
         CoroutineScope(Dispatchers.IO).launch {
             try {
                 val dao        = AppDatabase.getInstance(context).callRecordDao()
                 val cleanPhone = phone.filter { it.isDigit() }
 
-                // 1. Update Room DB with correct duration — wait for completion
+                // Step 1: Try to update existing preliminary record (works for outgoing calls from app)
                 dao.updateDurationAndStatus(cleanPhone, calledAt, duration, autoStatus)
-                Log.d(TAG, "AUTO-LOG: DB updated duration=${duration}s status=$autoStatus for $name ✅")
 
-                // 2. Push to Firebase RTDB immediately (offline queue handles no-internet)
-                try {
-                    FirestoreSource.saveCallRecord(record.copy(status = autoStatus))
-                } catch (fe: Exception) {
-                    Log.w(TAG, "AUTO-LOG: Firebase push failed (will retry on next sync): ${fe.message}")
+                // Step 2: Check if record now exists — if not, INSERT fresh record
+                // This handles: incoming calls, manual dials, and any case where preliminary was missing
+                val existing = dao.getByPhoneAndTime(cleanPhone, calledAt)
+                if (existing == null) {
+                    dao.insert(record.copy(
+                        phone  = cleanPhone,
+                        status = autoStatus
+                    ))
+                    Log.d(TAG, "AUTO-LOG: fresh record INSERTED for $name ($cleanPhone) — no preliminary existed ✅")
+
+                    // Schedule WorkManager to verify duration from CallLog after 1 min
+                    // (incoming/manual calls didn't schedule this at call-start time)
+                    CallDurationHealWorker.schedule(context, cleanPhone, name, calledAt)
+                } else {
+                    Log.d(TAG, "AUTO-LOG: existing record UPDATED duration=${duration}s status=$autoStatus for $name ✅")
                 }
+
+                // Step 3: Push to Firestore
+                try {
+                    FirestoreSource.saveCallRecord(record.copy(
+                        phone  = cleanPhone,
+                        status = autoStatus
+                    ))
+                } catch (fe: Exception) {
+                    Log.w(TAG, "AUTO-LOG: Firestore push failed (offline queue will retry): ${fe.message}")
+                }
+
             } catch (e: Exception) {
-                Log.e(TAG, "AUTO-LOG: DB update failed: ${e.message}")
+                Log.e(TAG, "AUTO-LOG: DB save failed: ${e.message}")
             }
 
-            // 3. Show popup ONLY for answered calls (duration > 0)
-            //    Unanswered calls are silently logged as "Not Connected" — no popup needed
+            // Step 4: Show popup ONLY for answered calls (duration > 0)
+            // Unanswered/rejected calls are silently logged as "Not Connected" — no popup needed
             if (duration > 0L) {
                 CallPopupNotifier.show(context, record, calledAtStr)
                 Log.d(TAG, "Popup fired for ${record.name} | ${record.duration}s ✅")
             } else {
-                Log.d(TAG, "Unanswered call — no popup, logged as Not Connected ✅")
+                Log.d(TAG, "Unanswered call — silently logged as Not Connected, no popup ✅")
             }
         }
     }
