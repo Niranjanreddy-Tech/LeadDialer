@@ -210,14 +210,15 @@ object CallPopupNotifier {
     private fun ensureChannel(context: Context) {
         if (Build.VERSION.SDK_INT < Build.VERSION_CODES.O) return
         val nm = context.getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
-        if (nm.getNotificationChannel(CHANNEL_ID) != null) return
+        // Always recreate channel to ensure settings are up to date
         val ch = NotificationChannel(CHANNEL_ID, CHANNEL_NAME, NotificationManager.IMPORTANCE_HIGH).apply {
             description = "Shows pending call status popups"
             enableLights(true)
-            enableVibration(false)
-            setShowBadge(false)
+            enableVibration(true)
+            vibrationPattern = longArrayOf(0, 300, 200, 300)
+            setShowBadge(true)
             setBypassDnd(true)
-            lockscreenVisibility = NotificationCompat.VISIBILITY_PUBLIC
+            lockscreenVisibility = android.app.Notification.VISIBILITY_PUBLIC
         }
         nm.createNotificationChannel(ch)
     }
@@ -225,8 +226,15 @@ object CallPopupNotifier {
     private fun tryDirectLaunch(context: Context, intent: Intent) {
         try {
             context.startActivity(intent)
+            Log.d(TAG, "Direct activity launch succeeded")
         } catch (e: Exception) {
-            Log.d(TAG, "Direct launch blocked (Android 10+ background — notification handles it): ${e.message}")
+            // Android 10+ blocks background activity launch — that's OK.
+            // The notification (with full-screen intent) is already posted above.
+            // Employee will see it in status bar and can tap to open the popup.
+            // The call RECORD is already saved in DB before this point — so even
+            // if employee never taps the notification, the record exists with
+            // correct duration (WorkManager ensures this within 1 minute).
+            Log.d(TAG, "Background launch blocked — notification will handle it: ${e.message}")
         }
     }
 }
