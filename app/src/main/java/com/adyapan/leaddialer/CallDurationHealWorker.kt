@@ -52,7 +52,7 @@ class CallDurationHealWorker(
                 KEY_LEAD_NAME  to name
             )
             val request = OneTimeWorkRequestBuilder<CallDurationHealWorker>()
-                .setInitialDelay(5, TimeUnit.MINUTES)   // Run 5 min after call
+                .setInitialDelay(1, TimeUnit.MINUTES)   // Run 1 min after call — fast auto-save if popup missed
                 .setInputData(data)
                 .addTag("call_heal_${phone}_$startTime")
                 .build()

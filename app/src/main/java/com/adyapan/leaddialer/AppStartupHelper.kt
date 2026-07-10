@@ -1,10 +1,11 @@
 package com.adyapan.leaddialer
 
-import android.app.AlertDialog
 import android.content.Context
 import android.content.Intent
 import android.net.Uri
-import android.os.Build
+
+import android.os.PowerManager
+import android.provider.Settings
 import android.util.Log
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -13,8 +14,9 @@ import kotlinx.coroutines.launch
 /**
  * AppStartupHelper — runs on every app open.
  *
- * 1. OEM Battery Guide: Compulsory first-launch dialog for Vivo/Xiaomi/OPPO/Samsung
- *    telling employees to enable autostart + background permissions.
+ * 1. Battery Optimization Request: Uses Android system dialog to directly request
+ *    battery whitelist — works on ALL devices including all Vivo models.
+ *    No manual settings navigation required from user.
  *
  * 2. Startup Healer: Scans all duration=0 call records (last 48h) and fixes
  *    them from Android CallLog — guarantees NO record ever stays at 0.
@@ -22,165 +24,40 @@ import kotlinx.coroutines.launch
 object AppStartupHelper {
 
     private const val TAG = "AppStartupHelper"
-    private const val PREF_BATTERY_GUIDE = "battery_guide_shown_v3"
 
     // ── 1. OEM Battery Optimization Guide ────────────────────────────────────
 
-    fun checkAndShowBatteryGuide(context: Context) {
-        val prefs = context.getSharedPreferences("app_startup_prefs", Context.MODE_PRIVATE)
-        val alreadyShown = prefs.getBoolean(PREF_BATTERY_GUIDE, false)
-        if (alreadyShown) return
-
-        val manufacturer = Build.MANUFACTURER.lowercase()
-
-        val (brand, steps) = when {
-            manufacturer.contains("vivo") -> Pair(
-                "Vivo",
-                """
-⚠️ LeadDialer needs background permission to work properly.
-
-Please follow ONE of these methods based on your phone:
-
-── METHOD 1 (Funtouch OS 12 and above) ──
-1. Settings → Battery → select "LeadDialer"
-   → Set to "No restrictions" ✅
-
-2. Settings → Apps → LeadDialer → Battery
-   → Select "Unrestricted" ✅
-
-3. Settings → Privacy → Special App Access
-   → Battery Optimization → All Apps
-   → Find "LeadDialer" → Select "Don't optimize" ✅
-
-── METHOD 2 (Older Vivo / iManager) ──
-1. iManager App → Phone Accelerate → Whitelist
-   → Add LeadDialer ✅
-
-2. Settings → More Settings → Application Management
-   → LeadDialer → Autostart → Enable ✅
-
-── METHOD 3 (Works on ALL Vivo models) ──
-1. Settings → search "Battery Optimization"
-   → Find LeadDialer → Don't Optimize ✅
-
-Without this, notifications and call logs may be missed!
-                """.trimIndent()
-            )
-
-            manufacturer.contains("xiaomi") || manufacturer.contains("redmi")
-            || manufacturer.contains("poco") -> Pair(
-                "Xiaomi / Redmi / POCO",
-                """
-⚠️ LeadDialer needs background permission to work properly.
-
-1. Settings → Battery & Performance → App Battery Saver
-   → LeadDialer → Select "No restrictions" ✅
-
-2. Security App → Permissions → Autostart
-   → LeadDialer → Enable ✅
-
-3. Settings → Apps → LeadDialer → Battery Saver
-   → Select "No restrictions" ✅
-
-4. Recent Apps → Long press LeadDialer → Lock it ✅
-
-Without this, notifications and call logs may be missed!
-                """.trimIndent()
-            )
-
-            manufacturer.contains("oppo") || manufacturer.contains("realme")
-            || manufacturer.contains("oneplus") -> Pair(
-                "OPPO / Realme / OnePlus",
-                """
-⚠️ LeadDialer needs background permission to work properly.
-
-1. Settings → Battery → Background App Management
-   → LeadDialer → Select "Allow" ✅
-
-2. Settings → Apps → LeadDialer → Battery
-   → Select "Allow background activity" ✅
-
-3. Phone Manager → Startup Manager
-   → LeadDialer → Enable ✅
-
-Without this, notifications and call logs may be missed!
-                """.trimIndent()
-            )
-
-            manufacturer.contains("samsung") -> Pair(
-                "Samsung",
-                """
-⚠️ LeadDialer needs background permission to work properly.
-
-1. Settings → Device Care → Battery
-   → Background Usage Limits → Never Sleeping Apps
-   → Add LeadDialer ✅
-
-2. Settings → Apps → LeadDialer → Battery
-   → Select "Unrestricted" ✅
-
-Without this, notifications and call logs may be missed!
-                """.trimIndent()
-            )
-
-            else -> return  // Other brands — no guide needed
-        }
-
-        // Show dialog — "Done" marks complete, "Later" reminds next launch, "Open Settings" opens battery page
-        try {
-            val builder = AlertDialog.Builder(context, android.R.style.Theme_Material_Dialog_Alert)
-            builder.setTitle("📱 $brand — Important Setup Required!")
-            builder.setMessage(steps)
-            builder.setCancelable(false)  // Cannot swipe dismiss
-
-            // Primary: Mark done permanently
-            builder.setPositiveButton("✅ Done, I Have Set It!") { dialog, _ ->
-                prefs.edit().putBoolean(PREF_BATTERY_GUIDE, true).apply()
-                dialog.dismiss()
-            }
-
-            // Secondary: Open battery optimization settings (works on ALL Android/Vivo models)
-            builder.setNeutralButton("⚙️ Open Battery Settings") { _, _ ->
-                openBatterySettings(context)
-            }
-
-            // Negative: Remind again next launch (does NOT mark as shown)
-            builder.setNegativeButton("🔔 Remind Me Later") { dialog, _ ->
-                dialog.dismiss()
-                // NOT saving to prefs — dialog will show again on next app launch
-            }
-
-            builder.create().show()
-        } catch (e: Exception) {
-            Log.e(TAG, "Could not show battery guide: ${e.message}")
-            prefs.edit().putBoolean(PREF_BATTERY_GUIDE, true).apply()
-        }
-    }
-
     /**
-     * Opens battery optimization settings.
-     * Uses Android standard ACTION_REQUEST_IGNORE_BATTERY_OPTIMIZATIONS
-     * which works on ALL Vivo models regardless of Funtouch OS version.
+     * Directly requests Android OS to whitelist this app from battery optimization.
+     * Shows a SYSTEM dialog (not our custom dialog) with just Allow/Deny.
+     * Works on ALL Android devices including all Vivo models.
+     * If user denies, shows again next launch until they allow.
      */
-    private fun openBatterySettings(context: Context) {
+    fun checkAndShowBatteryGuide(context: Context) {
         try {
-            val intent = Intent(android.provider.Settings.ACTION_REQUEST_IGNORE_BATTERY_OPTIMIZATIONS)
+            val pm = context.getSystemService(Context.POWER_SERVICE) as PowerManager
+
+            // Already whitelisted — nothing to do
+            if (pm.isIgnoringBatteryOptimizations(context.packageName)) {
+                Log.d(TAG, "Battery optimization already disabled for this app ✅")
+                return
+            }
+
+            // Show Android system dialog: "Allow LeadDialer to always run in background?"
+            // User just taps Allow — no settings navigation needed
+            val intent = Intent(Settings.ACTION_REQUEST_IGNORE_BATTERY_OPTIMIZATIONS)
             intent.data = Uri.parse("package:${context.packageName}")
             intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
             context.startActivity(intent)
-        } catch (_: Exception) {
+            Log.d(TAG, "System battery optimization dialog shown")
+        } catch (e: Exception) {
+            Log.e(TAG, "Could not show battery optimization dialog: ${e.message}")
+            // Fallback: open battery optimization list so user can find the app
             try {
-                val intent = Intent(android.provider.Settings.ACTION_IGNORE_BATTERY_OPTIMIZATION_SETTINGS)
-                intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-                context.startActivity(intent)
-            } catch (_: Exception) {
-                try {
-                    val intent = Intent(android.provider.Settings.ACTION_APPLICATION_DETAILS_SETTINGS)
-                    intent.data = Uri.parse("package:${context.packageName}")
-                    intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-                    context.startActivity(intent)
-                } catch (_: Exception) {}
-            }
+                val fallback = Intent(Settings.ACTION_IGNORE_BATTERY_OPTIMIZATION_SETTINGS)
+                fallback.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                context.startActivity(fallback)
+            } catch (_: Exception) {}
         }
     }
 
