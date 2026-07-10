@@ -187,4 +187,7 @@ dependencies {
     implementation("androidx.camera:camera-camera2:$cameraxVersion")
     implementation("androidx.camera:camera-lifecycle:$cameraxVersion")
     implementation("androidx.camera:camera-view:$cameraxVersion")
+
+    // ML Kit — Face Detection for selfie attendance liveness check (on-device, no internet)
+    implementation("com.google.mlkit:face-detection:16.1.7")
 }

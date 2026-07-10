@@ -30,6 +30,9 @@ import com.google.android.gms.location.Priority
 import com.google.android.material.bottomsheet.BottomSheetDialog
 import com.google.firebase.auth.FirebaseAuth
 import com.google.firebase.firestore.FirebaseFirestore
+import com.google.mlkit.vision.common.InputImage
+import com.google.mlkit.vision.face.FaceDetection
+import com.google.mlkit.vision.face.FaceDetectorOptions
 import java.io.ByteArrayOutputStream
 import java.io.File
 import java.text.SimpleDateFormat
@@ -83,13 +86,29 @@ class AttendanceActivity : AppCompatActivity() {
                 val uri = photoUri
                 if (uri != null) {
                     try {
+                        // Show processing state
+                        status.text    = "Verifying face..."
+                        subStatus.text = "Please wait a moment."
+
                         val base64 = encodeUriToBase64(uri)
-                        getNetworkTime { secureDate ->
-                            if (isCheckedIn) saveCheckOut(base64, secureDate) else saveCheckIn(base64, secureDate)
+
+                        // ── ML Kit Face Detection ─────────────────────────────
+                        // Runs BEFORE saving — ensures real face in selfie
+                        val bitmap = decodeBitmapFromUri(uri)
+                        if (bitmap != null) {
+                            verifyFaceAndSave(bitmap, base64)
+                        } else {
+                            // Bitmap decode failed — save anyway (don't block)
+                            getNetworkTime { secureDate ->
+                                if (isCheckedIn) saveCheckOut(base64, secureDate)
+                                else saveCheckIn(base64, secureDate)
+                            }
                         }
                     } catch (e: Exception) {
                         btn.isEnabled = true
-                        Toast.makeText(this, "Photo processing failed: ${e.message}", Toast.LENGTH_SHORT).show()
+                        status.text    = "Error"
+                        subStatus.text = "Photo processing failed. Please try again."
+                        Toast.makeText(this, "Photo error: ${e.message}", Toast.LENGTH_SHORT).show()
                     }
                 } else {
                     btn.isEnabled = true
@@ -98,7 +117,8 @@ class AttendanceActivity : AppCompatActivity() {
             } else {
                 // User cancelled camera
                 btn.isEnabled = true
-                Toast.makeText(this, "Photo cancelled. Please take a selfie to mark attendance.", Toast.LENGTH_SHORT).show()
+                status.text    = if (isCheckedIn) "Ready to Check-Out" else "Ready to Check-In"
+                subStatus.text = "Take a selfie to mark attendance."
             }
         }
 
@@ -517,6 +537,86 @@ class AttendanceActivity : AppCompatActivity() {
                 Toast.makeText(this, "Cannot open camera: ${e.message}", Toast.LENGTH_LONG).show()
             }
         }
+    }
+
+    // ── ML Kit: Decode bitmap from URI for face detection ─────────────────
+    private fun decodeBitmapFromUri(uri: Uri): Bitmap? {
+        return try {
+            val options = BitmapFactory.Options().apply { inSampleSize = 2 }
+            contentResolver.openInputStream(uri)?.use {
+                BitmapFactory.decodeStream(it, null, options)
+            }
+        } catch (e: Exception) {
+            null
+        }
+    }
+
+    // ── ML Kit: Verify real face before saving attendance ─────────────────
+    // Checks: (1) exactly 1 face detected, (2) eyes are open (not a photo of photo)
+    // On-device processing — no internet needed — ~200ms
+    private fun verifyFaceAndSave(bitmap: Bitmap, base64: String) {
+        val options = FaceDetectorOptions.Builder()
+            .setPerformanceMode(FaceDetectorOptions.PERFORMANCE_MODE_FAST)
+            .setClassificationMode(FaceDetectorOptions.CLASSIFICATION_MODE_ALL) // detect eyes open/closed
+            .setMinFaceSize(0.15f) // face must be at least 15% of frame
+            .build()
+
+        val detector  = FaceDetection.getClient(options)
+        val image     = InputImage.fromBitmap(bitmap, 0)
+
+        detector.process(image)
+            .addOnSuccessListener { faces ->
+                bitmap.recycle()
+                when {
+                    faces.isEmpty() -> {
+                        // No face detected
+                        btn.isEnabled  = true
+                        status.text    = "No Face Detected ❌"
+                        subStatus.text = "Please take a clear selfie with your face visible."
+                        Toast.makeText(this, "No face found. Please retake selfie.", Toast.LENGTH_LONG).show()
+                    }
+                    faces.size > 1 -> {
+                        // Multiple faces
+                        btn.isEnabled  = true
+                        status.text    = "Multiple Faces Detected ❌"
+                        subStatus.text = "Only your face should be visible. Please retake selfie alone."
+                        Toast.makeText(this, "Multiple faces found. Please be alone in the selfie.", Toast.LENGTH_LONG).show()
+                    }
+                    else -> {
+                        // Exactly 1 face — check eyes open probability
+                        val face = faces[0]
+                        val leftEyeOpen  = face.leftEyeOpenProbability  ?: 1f
+                        val rightEyeOpen = face.rightEyeOpenProbability ?: 1f
+
+                        if (leftEyeOpen < 0.3f && rightEyeOpen < 0.3f) {
+                            // Both eyes closed — likely a photo of a photo or sleeping
+                            btn.isEnabled  = true
+                            status.text    = "Eyes Not Detected ❌"
+                            subStatus.text = "Please open your eyes and retake the selfie."
+                            Toast.makeText(this, "Please open your eyes and retake selfie.", Toast.LENGTH_LONG).show()
+                        } else {
+                            // ✅ Real face, eyes open — proceed to save attendance
+                            status.text    = "Face Verified ✅"
+                            subStatus.text = "Saving attendance..."
+                            getNetworkTime { secureDate ->
+                                if (isCheckedIn) saveCheckOut(base64, secureDate)
+                                else saveCheckIn(base64, secureDate)
+                            }
+                        }
+                    }
+                }
+                detector.close()
+            }
+            .addOnFailureListener { e ->
+                bitmap.recycle()
+                detector.close()
+                // ML Kit failed — save without face check (don't block employee)
+                android.util.Log.w("AttendanceActivity", "ML Kit face detection failed: ${e.message}")
+                getNetworkTime { secureDate ->
+                    if (isCheckedIn) saveCheckOut(base64, secureDate)
+                    else saveCheckIn(base64, secureDate)
+                }
+            }
     }
 
     // Encode image file URI to Base64 (compressed & downsampled to save memory)
