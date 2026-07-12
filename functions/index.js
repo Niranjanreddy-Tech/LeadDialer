@@ -1,4 +1,4 @@
-﻿const functions = require("firebase-functions");
+const functions = require("firebase-functions");
 const admin = require("firebase-admin");
 
 admin.initializeApp();
@@ -239,9 +239,124 @@ exports.sendNotificationOnLeaveStatusUpdate = functions.firestore
             await admin.messaging().send(message);
             console.log("Leave status notification sent to employee: " + employeeUid);
 
-            return null;
-        } catch (error) {
             console.error("sendNotificationOnLeaveStatusUpdate ERROR:", error);
             return null;
         }
+    });
+
+// ─────────────────────────────────────────────────────────────────────────────
+// 4. COST SAVER: Archive leads older than 7 days from RTDB → Firestore
+//    Runs every day at midnight IST (18:30 UTC)
+//
+//  Why this saves money:
+//  - RTDB charges per GB downloaded on EVERY admin open
+//  - Firestore charges per READ only when data is accessed
+//  - Old called leads are rarely needed → Firestore is 10x cheaper for them
+//
+//  What gets archived:
+//  - Leads where calledAt > 0 AND calledAt < 7 days ago  (already called once)
+//  - Pending leads (calledAt = 0) are KEPT in RTDB so employees can call them
+// ─────────────────────────────────────────────────────────────────────────────
+exports.archiveOldLeads = functions.pubsub
+    .schedule("30 18 * * *")   // 18:30 UTC = 00:00 IST
+    .timeZone("Asia/Kolkata")
+    .onRun(async (context) => {
+        const db        = admin.database();
+        const firestore = admin.firestore();
+        const ONE_WEEK  = 7 * 24 * 60 * 60 * 1000;
+        const cutoff    = Date.now() - ONE_WEEK;
+
+        console.log("archiveOldLeads: starting. Cutoff =", new Date(cutoff).toISOString());
+
+        // 1. Read all RTDB leads
+        const snapshot = await db.ref("rtdb_leads").once("value");
+        if (!snapshot.exists()) {
+            console.log("archiveOldLeads: rtdb_leads is empty. Nothing to do.");
+            return null;
+        }
+
+        const toArchive   = [];
+        const rtdbDeletes = {};
+
+        snapshot.forEach(function(userNode) {
+            const uid = userNode.key;
+            userNode.forEach(function(leadNode) {
+                const leadId   = leadNode.key;
+                const lead     = leadNode.val();
+                const calledAt = (lead && lead.calledAt) ? Number(lead.calledAt) : 0;
+
+                // Archive only leads that were called AND are older than 7 days
+                // Never archive pending leads (calledAt=0) — employee still needs them
+                if (calledAt > 0 && calledAt < cutoff) {
+                    toArchive.push({ uid, leadId, lead: Object.assign({}, lead, { userId: uid }) });
+                    rtdbDeletes["rtdb_leads/" + uid + "/" + leadId] = null;
+                }
+            });
+        });
+
+        if (toArchive.length === 0) {
+            console.log("archiveOldLeads: no leads older than 7 days. Done.");
+            return null;
+        }
+
+        console.log("archiveOldLeads: archiving " + toArchive.length + " leads...");
+
+        // 2. Write to Firestore archived_leads in batches of 400
+        const archivedAt = Date.now();
+        const BATCH_SIZE = 400;
+
+        for (let i = 0; i < toArchive.length; i += BATCH_SIZE) {
+            const chunk = toArchive.slice(i, i + BATCH_SIZE);
+            const batch = firestore.batch();
+            chunk.forEach(function(item) {
+                const ref = firestore.collection("archived_leads").doc(item.leadId);
+                batch.set(ref, Object.assign({}, item.lead, { archivedAt: archivedAt }));
+            });
+            await batch.commit();
+            console.log("archiveOldLeads: batch " + Math.ceil((i + 1) / BATCH_SIZE) + " committed.");
+        }
+
+        // 3. Delete archived leads from RTDB atomically
+        if (Object.keys(rtdbDeletes).length > 0) {
+            await db.ref().update(rtdbDeletes);
+            console.log("archiveOldLeads: removed " + Object.keys(rtdbDeletes).length + " leads from RTDB.");
+        }
+
+        // 4. Recalculate rtdb_counters for all affected users
+        const affectedUids = [...new Set(toArchive.map(function(x) { return x.uid; }))];
+        const counterUpdates = {};
+
+        for (const uid of affectedUids) {
+            const remainingSnap = await db.ref("rtdb_leads").child(uid).once("value");
+            let total = 0, connected = 0, interested = 0, pending = 0;
+
+            if (remainingSnap.exists()) {
+                remainingSnap.forEach(function(leadNode) {
+                    const m      = leadNode.val();
+                    const status = (m && m.status) ? m.status : "";
+                    const called = (m && m.calledAt) ? Number(m.calledAt) : 0;
+                    const isCalled = called > 0 || (status && status !== "Pending");
+                    total++;
+                    if (isCalled) {
+                        if (status === "Interested" || status === "Connected") connected++;
+                        if (status === "Interested") interested++;
+                    } else {
+                        pending++;
+                    }
+                });
+            }
+
+            counterUpdates["rtdb_counters/" + uid + "/total"]      = total;
+            counterUpdates["rtdb_counters/" + uid + "/connected"]  = connected;
+            counterUpdates["rtdb_counters/" + uid + "/interested"] = interested;
+            counterUpdates["rtdb_counters/" + uid + "/pending"]    = pending;
+        }
+
+        if (Object.keys(counterUpdates).length > 0) {
+            await db.ref().update(counterUpdates);
+            console.log("archiveOldLeads: counters refreshed for " + affectedUids.length + " employees.");
+        }
+
+        console.log("archiveOldLeads: DONE. Archived=" + toArchive.length + " | Employees=" + affectedUids.length);
+        return null;
     });
