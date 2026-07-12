@@ -45,6 +45,11 @@
 
 
         <item
+            android:id="@+id/navAdminArchivedLeads"
+            android:icon="@android:drawable/ic_menu_agenda"
+            android:title="🗂️ Archived Leads"/>
+
+        <item
             android:id="@+id/navAdminAnnouncements"
             android:icon="@android:drawable/ic_dialog_info"
             android:title="Announcements"/>

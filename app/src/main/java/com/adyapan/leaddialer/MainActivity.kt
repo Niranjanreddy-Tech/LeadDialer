@@ -417,6 +417,9 @@ class MainActivity : AppCompatActivity(),
         // ── Startup Healer — fix any duration=0 call records from last 48h ──
         AppStartupHelper.healZeroDurationRecords(this)
 
+        // ── Old Leads Cleanup — delete called leads >7 days from phone storage ──
+        AppStartupHelper.cleanOldLeadsFromRoom(this)
+
         // ── Re-show popup if employee hasn't responded to a previous call ────
         if (!pendingPopupShownThisSession && CallPopupNotifier.hasPending(this)) {
             pendingPopupShownThisSession = true

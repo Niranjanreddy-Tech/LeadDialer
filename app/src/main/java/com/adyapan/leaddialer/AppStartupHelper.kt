@@ -148,4 +148,29 @@ object AppStartupHelper {
             }
         }
     }
+
+    // ── 3. Old Leads Cleanup — Free Employee Phone Storage ────────────────────
+
+    /**
+     * Deletes called leads older than 7 days from local Room database.
+     * Runs silently in background on every app open.
+     *
+     * What gets deleted:   calledAt > 0 AND calledAt < 7 days ago
+     * What stays:          Pending leads (calledAt = 0) — employee still needs to call them
+     *
+     * Why safe: Old data already archived to Firestore by Cloud Function.
+     *           Admin can still see it from "Archived Leads" in admin portal.
+     */
+    fun cleanOldLeadsFromRoom(context: Context) {
+        CoroutineScope(Dispatchers.IO).launch {
+            try {
+                val cutoff = System.currentTimeMillis() - 7 * 24 * 60 * 60 * 1000L  // 7 days ago
+                val dao    = AppDatabase.getInstance(context).leadDao()
+                dao.deleteOldCalledLeads(cutoff)
+                Log.d(TAG, "cleanOldLeadsFromRoom: deleted called leads older than 7 days ✅")
+            } catch (e: Exception) {
+                Log.e(TAG, "cleanOldLeadsFromRoom error: ${e.message}")
+            }
+        }
+    }
 }

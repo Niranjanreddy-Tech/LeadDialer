@@ -126,6 +126,10 @@ class AdminPanelActivity : AppCompatActivity() {
                     loadFragment(AdminComposeFragment.newInstance("documents"), "Documents")
                     fab.hide()
                 }
+                R.id.navAdminArchivedLeads -> {
+                    loadFragment(AdminComposeFragment.newInstance("archived"), "Archived Leads")
+                    fab.hide()
+                }
                 R.id.navAdminAnnouncements -> {
                     loadFragment(AdminComposeFragment.newInstance("announcements"), "Announcements")
                     fab.hide()
@@ -381,7 +385,7 @@ class AdminComposeFragment : Fragment() {
                         )
                         "documents" -> DocumentsScreen()
                         "recruitment" -> AdminRecruitmentScreen()
-
+                        "archived" -> ArchivedLeadsScreen(viewModel)
                         "announcements" -> AnnouncementsScreen()
                     }
                 }
