@@ -358,5 +358,49 @@ exports.archiveOldLeads = functions.pubsub
         }
 
         console.log("archiveOldLeads: DONE. Archived=" + toArchive.length + " | Employees=" + affectedUids.length);
+
+        // ── Step 5: Delete leads older than 30 days from Firestore archived_leads ──
+        // After 30 days data is truly stale — no one needs it. Delete to keep storage free.
+        try {
+            const THIRTY_DAYS = 30 * 24 * 60 * 60 * 1000;
+            const firestoreCutoff = Date.now() - THIRTY_DAYS;
+
+            console.log("archiveOldLeads: cleaning Firestore leads older than 30 days...");
+
+            const oldSnap = await firestore
+                .collection("archived_leads")
+                .where("archivedAt", "<", firestoreCutoff)
+                .limit(400)
+                .get();
+
+            if (!oldSnap.empty) {
+                // Delete in batches of 400
+                let totalDeleted = 0;
+                let snap = oldSnap;
+
+                while (!snap.empty) {
+                    const batch = firestore.batch();
+                    snap.docs.forEach(function(doc) { batch.delete(doc.ref); });
+                    await batch.commit();
+                    totalDeleted += snap.size;
+                    console.log("archiveOldLeads: deleted " + totalDeleted + " old Firestore leads so far...");
+
+                    // Get next batch
+                    if (snap.size < 400) break;
+                    snap = await firestore
+                        .collection("archived_leads")
+                        .where("archivedAt", "<", firestoreCutoff)
+                        .limit(400)
+                        .get();
+                }
+
+                console.log("archiveOldLeads: Firestore cleanup DONE. Deleted " + totalDeleted + " leads older than 30 days.");
+            } else {
+                console.log("archiveOldLeads: no Firestore leads older than 30 days. Nothing to delete.");
+            }
+        } catch (e) {
+            console.error("archiveOldLeads: Firestore cleanup error:", e.message);
+        }
+
         return null;
     });
