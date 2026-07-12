@@ -258,7 +258,7 @@ exports.sendNotificationOnLeaveStatusUpdate = functions.firestore
 //  - Pending leads (calledAt = 0) are KEPT in RTDB so employees can call them
 // ─────────────────────────────────────────────────────────────────────────────
 exports.archiveOldLeads = functions.pubsub
-    .schedule("30 18 * * *")   // 18:30 UTC = 00:00 IST
+    .schedule("30 18 * * 0")   // 18:30 UTC Sunday = 00:00 IST Monday (weekly)
     .timeZone("Asia/Kolkata")
     .onRun(async (context) => {
         const db        = admin.database();
