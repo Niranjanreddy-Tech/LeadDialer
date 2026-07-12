@@ -563,62 +563,52 @@ class AdminViewModel : ViewModel() {
         viewModelScope.launch(Dispatchers.IO) {
             try {
                 val countersRef = FirebaseDatabase.getInstance().getReference("rtdb_counters")
-                val checkSnap = countersRef.get().await()
-                if (checkSnap.exists() && checkSnap.childrenCount > 0) {
-                    Log.d("AdminVM", "Counters already exist in RTDB. Skipping migration.")
+                val leadsRef    = FirebaseDatabase.getInstance().getReference("rtdb_leads")
+                val leadsSnap   = leadsRef.get().await()
+
+                if (!leadsSnap.exists()) {
+                    Log.d("AdminVM", "rtdb_leads is empty — nothing to sync.")
                     return@launch
                 }
 
-                Log.d("AdminVM", "Starting one-time RTDB counters migration...")
-                val leadsRef = FirebaseDatabase.getInstance().getReference("rtdb_leads")
-                val leadsSnap = leadsRef.get().await()
-
+                Log.d("AdminVM", "Recalculating rtdb_counters from rtdb_leads...")
                 val updates = mutableMapOf<String, Any>()
+
                 leadsSnap.children.forEach { userNode ->
                     val uid = userNode.key ?: return@forEach
-                    var total = 0
+                    var total     = 0
                     var connected = 0
                     var interested = 0
-                    var pending = 0
-                    var salesDone = 0
+                    var pending   = 0
 
                     userNode.children.forEach { leadNode ->
                         val m = leadNode.value as? Map<*, *> ?: return@forEach
                         total++
                         val status   = m["status"]?.toString()
                         val calledAt = (m["calledAt"] as? Number)?.toLong() ?: 0L
-                        val isCalled = calledAt > 0L || (status != null && status != "Pending" && status.isNotBlank())
+                        val isCalled = calledAt > 0L ||
+                            (status != null && status != "Pending" && status.isNotBlank())
 
                         if (isCalled) {
-                            // "Connected" = calls where lead actually responded positively
-                            // NOT counting Not Interested / Busy / Wrong Number etc.
-                            if (status == "Interested" || status == "Connected") {
-                                connected++
-                            }
-                            // "Interested" = subset of connected (very positive)
-                            if (status == "Interested") {
-                                interested++
-                            }
+                            if (status == "Interested" || status == "Connected") connected++
+                            if (status == "Interested") interested++
                         } else {
                             pending++
                         }
-                        val leadSalesDone = (m["salesDone"] as? Boolean) ?: false
-                        if (leadSalesDone) salesDone++
                     }
 
-                    updates["$uid/total"] = total
-                    updates["$uid/connected"] = connected
+                    updates["$uid/total"]      = total
+                    updates["$uid/connected"]  = connected
                     updates["$uid/interested"] = interested
-                    updates["$uid/pending"] = pending
-                    updates["$uid/salesDone"] = salesDone
+                    updates["$uid/pending"]    = pending
                 }
 
                 if (updates.isNotEmpty()) {
                     countersRef.updateChildren(updates).await()
-                    Log.d("AdminVM", "RTDB counters migration completed successfully.")
+                    Log.d("AdminVM", "rtdb_counters refreshed: ${updates.size / 4} employees.")
                 }
             } catch (e: Exception) {
-                Log.e("AdminVM", "Migration to counters failed: ${e.message}")
+                Log.e("AdminVM", "Counter refresh failed: ${e.message}")
             }
         }
     }
