@@ -40,7 +40,6 @@ class LeadsFragment : Fragment() {
     private var isFabOpen = false
     private lateinit var leadViewModel       : LeadViewModel
     private lateinit var callViewModel       : CallViewModel
-    private lateinit var attendanceViewModel : AttendanceViewModel
     private lateinit var adapter             : LeadAdapter
     private var currentLead                  : Lead? = null
     private var callInProgress               = false
@@ -56,7 +55,7 @@ class LeadsFragment : Fragment() {
     private val callPermissionLauncher = registerForActivityResult(
         ActivityResultContracts.RequestPermission()
     ) { granted ->
-        if (granted) currentLead?.let { handleFirstCallAttendance(it) }
+        if (granted) currentLead?.let { startCall(it) }
         else Toast.makeText(requireContext(), "Call permission denied", Toast.LENGTH_SHORT).show()
     }
 
@@ -74,8 +73,7 @@ class LeadsFragment : Fragment() {
         val callFactory = CallViewModelFactory(requireActivity().application)
         callViewModel   = ViewModelProvider(requireActivity(), callFactory)[CallViewModel::class.java]
 
-        val attFactory = AttendanceViewModelFactory(requireActivity().application)
-        attendanceViewModel = ViewModelProvider(requireActivity(), attFactory)[AttendanceViewModel::class.java]
+
 
         val recyclerView = view.findViewById<RecyclerView>(R.id.rvLeads)
         val etSearch     = view.findViewById<EditText>(R.id.etSearch)
@@ -243,50 +241,13 @@ class LeadsFragment : Fragment() {
             requireContext(), Manifest.permission.CALL_PHONE
         ) == PackageManager.PERMISSION_GRANTED
 
-        if (hasPerm) handleFirstCallAttendance(lead)
+        if (hasPerm) startCall(lead)
         else callPermissionLauncher.launch(Manifest.permission.CALL_PHONE)
     }
 
 
 
 
-    private fun handleFirstCallAttendance(lead: Lead) {
-        lifecycleScope.launch {
-            val alreadyPunchedIn = attendanceViewModel.isTodayPunchedIn()
-
-            if (alreadyPunchedIn) {
-                startCall(lead)
-            } else {
-                val isLate = attendanceViewModel.isCurrentlyLate()
-                val time   = attendanceViewModel.getCurrentTime()
-
-                if (isLate) {
-                    withContext(Dispatchers.Main) {
-                        LateReasonDialog.show(
-                            context        = requireContext(),
-                            currentTime    = time,
-                            onReasonSubmit = { reason ->
-                                attendanceViewModel.punchIn(requireContext(), reason) { record ->
-                                    Log.d(TAG, "Punched in LATE: ${record.punchInTime}")
-                                    startCall(lead)
-                                }
-                            }
-                        )
-                    }
-                } else {
-                    attendanceViewModel.punchIn(requireContext()) { record ->
-                        Log.d(TAG, "Punched in on time: ${record.punchInTime}")
-                        Toast.makeText(
-                            requireContext(),
-                            "Punch-in: ${record.punchInTime}",
-                            Toast.LENGTH_SHORT
-                        ).show()
-                        startCall(lead)
-                    }
-                }
-            }
-        }
-    }
 
 
     private fun startCall(lead: Lead) {

@@ -83,14 +83,12 @@ import androidx.compose.foundation.lazy.items
 
 class DialerActivity : AppCompatActivity() {
 
-    private lateinit var attendanceViewModel: AttendanceViewModel
     private lateinit var leadViewModel: LeadViewModel
     private lateinit var callViewModel: CallViewModel
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
 
-        attendanceViewModel = ViewModelProvider(this, AttendanceViewModelFactory(application))[AttendanceViewModel::class.java]
         leadViewModel = ViewModelProvider(this, LeadViewModelFactory(application))[LeadViewModel::class.java]
         callViewModel = ViewModelProvider(this)[CallViewModel::class.java]
 
@@ -186,46 +184,11 @@ class DialerActivity : AppCompatActivity() {
             ActivityCompat.requestPermissions(this, arrayOf(Manifest.permission.CALL_PHONE), 101)
             return
         }
-        handleFirstCallAttendance(number)
+        proceedWithCall(number)
     }
 
 
 
-    private fun handleFirstCallAttendance(number: String) {
-        lifecycleScope.launch {
-            val alreadyPunchedIn = attendanceViewModel.isTodayPunchedIn()
-
-            if (alreadyPunchedIn) {
-                proceedWithCall(number)
-            } else {
-                val isLate = attendanceViewModel.isCurrentlyLate()
-                val time   = attendanceViewModel.getCurrentTime()
-
-                if (isLate) {
-                    LateReasonDialog.show(
-                        context        = this@DialerActivity,
-                        currentTime    = time,
-                        onReasonSubmit = { reason ->
-                            attendanceViewModel.punchIn(this@DialerActivity, reason) { record ->
-                                Log.d("DialerActivity", "Punched in LATE: ${record.punchInTime}")
-                                proceedWithCall(number)
-                            }
-                        }
-                    )
-                } else {
-                    attendanceViewModel.punchIn(this@DialerActivity) { record ->
-                        Log.d("DialerActivity", "Punched in on time: ${record.punchInTime}")
-                        Toast.makeText(
-                            this@DialerActivity,
-                            "✅ Punch-in: ${record.punchInTime}",
-                            Toast.LENGTH_SHORT
-                        ).show()
-                        proceedWithCall(number)
-                    }
-                }
-            }
-        }
-    }
 
     private fun proceedWithCall(number: String) {
         lifecycleScope.launch(Dispatchers.IO) {
