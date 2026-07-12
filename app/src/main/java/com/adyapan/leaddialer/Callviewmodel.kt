@@ -145,6 +145,16 @@ class CallViewModel(application: Application) : AndroidViewModel(application) {
     fun syncCallRecordsFromFirebase() {
         viewModelScope.launch(Dispatchers.IO) {
             try {
+                val dao = AppDatabase.getInstance(getApplication()).callRecordDao()
+
+                // ── Auto-cleanup: keep only last 30 days in local Room DB ──────────
+                // Prevents Room DB from growing indefinitely on low-storage devices.
+                // RTDB is source of truth; Room is just a local cache.
+                val cutoff30Days = System.currentTimeMillis() - 30L * 24 * 60 * 60 * 1000
+                dao.deleteOlderThan(cutoff30Days)
+                val remaining = dao.totalCount()
+                Log.d(TAG_CALL_VM, "Room DB cleanup done — $remaining records kept (last 30 days)")
+
                 val remoteRecords = FirestoreSource.fetchCallRecordsOnce()
                 remoteRecords.forEach { record ->
                     repo.insert(record) // IGNORE strategy = no duplicates

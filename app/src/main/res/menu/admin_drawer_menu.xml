@@ -25,10 +25,7 @@
             android:icon="@drawable/ic_nav_leaves"
             android:title="Leaves"/>
 
-        <item
-            android:id="@+id/navAdminSales"
-            android:icon="@drawable/ic_nav_sales"
-            android:title="Sales"/>
+
 
         <item
             android:id="@+id/navAdminMessages"

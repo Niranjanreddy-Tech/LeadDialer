@@ -34,10 +34,7 @@
             android:icon="@android:drawable/ic_menu_view"
             android:title="Performance"/>
 
-        <item
-            android:id="@+id/navDirectSale"
-            android:icon="@android:drawable/ic_menu_add"
-            android:title="Direct Sale"/>
+
 
         <item
             android:id="@+id/navSettings"

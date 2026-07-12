@@ -62,8 +62,6 @@ class AdminLeadsFragment : Fragment() {
                 putInt(ARG_CONNECTED,     emp.connected)
                 putInt(ARG_INTERESTED,    emp.interested)
                 putInt(ARG_PENDING,       emp.pending)
-                putInt(ARG_SALES_DONE,    emp.salesDone)
-                putInt(ARG_EXPECTED,      emp.expectedSales)
             }
             return fragment
         }
@@ -80,8 +78,6 @@ class AdminLeadsFragment : Fragment() {
         val connected = arguments?.getInt(ARG_CONNECTED)    ?: 0
         val interested = arguments?.getInt(ARG_INTERESTED)  ?: 0
         val pending   = arguments?.getInt(ARG_PENDING)      ?: 0
-        val salesDone = arguments?.getInt(ARG_SALES_DONE)   ?: 0
-        val expected  = arguments?.getInt(ARG_EXPECTED)     ?: 0
 
         if (userId.isNotBlank()) {
             viewModel.loadEmployeeLeads(userId)
@@ -97,8 +93,6 @@ class AdminLeadsFragment : Fragment() {
                         connected = connected,
                         interested = interested,
                         pending = pending,
-                        salesDone = salesDone,
-                        expected = expected,
                         viewModel = viewModel,
                         onViewLogsClick = {
                             val fragment = AdminCallHistoryFragment.newInstance(userId, name)
@@ -106,23 +100,6 @@ class AdminLeadsFragment : Fragment() {
                                 .replace(R.id.adminFragmentContainer, fragment)
                                 .addToBackStack(null)
                                 .commit()
-                        },
-                        onSalesToggle = { lead ->
-                            lifecycleScope.launch {
-                                val newVal = !lead.salesDone
-                                val fid = lead.firestoreId ?: return@launch
-                                // Optimistic UI update
-                                viewModel.updateLeadSalesDoneLocally(fid, newVal)
-                                val ok = FirestoreSource.updateSalesDone(fid, newVal, userId)
-                                if (ok) {
-                                    val msg = if (newVal) "Sales Done marked!" else "↩ Sales Done removed"
-                                    Toast.makeText(context, msg, Toast.LENGTH_SHORT).show()
-                                } else {
-                                    // Revert on failure
-                                    viewModel.updateLeadSalesDoneLocally(fid, lead.salesDone)
-                                    Toast.makeText(context, "Failed to update", Toast.LENGTH_SHORT).show()
-                                }
-                            }
                         }
                     )
                 }
@@ -149,11 +126,8 @@ fun AdminLeadsScreen(
     connected: Int,
     interested: Int,
     pending: Int,
-    salesDone: Int,
-    expected: Int,
     viewModel: AdminViewModel,
-    onViewLogsClick: () -> Unit,
-    onSalesToggle: (Lead) -> Unit
+    onViewLogsClick: () -> Unit
 ) {
     val leads by viewModel.employeeLeads.observeAsState(emptyList())
     val isLoading by viewModel.leadsLoading.observeAsState(false)
@@ -268,8 +242,6 @@ fun AdminLeadsScreen(
                         StatBadge(title = "Connected", value = connected.toString(), bgColor = Color(0xFFF0FDFA), textColor = Color(0xFF0D9488), modifier = Modifier.weight(1f))
                         StatBadge(title = "Interested", value = interested.toString(), bgColor = Color(0xFFEFF6FF), textColor = Color(0xFF2563EB), modifier = Modifier.weight(1f))
                         StatBadge(title = "Pending", value = pending.toString(), bgColor = Color(0xFFFFFBEB), textColor = Color(0xFFD97706), modifier = Modifier.weight(1f))
-                        StatBadge(title = "Sales", value = salesDone.toString(), bgColor = Color(0xFFF0FDF4), textColor = Color(0xFF16A34A), modifier = Modifier.weight(1f))
-                        StatBadge(title = "Target", value = expected.toString(), bgColor = Color(0xFFFAF5FF), textColor = Color(0xFF9333EA), modifier = Modifier.weight(1f))
                     }
 
                     Spacer(modifier = Modifier.height(14.dp))
@@ -308,7 +280,7 @@ fun AdminLeadsScreen(
                     verticalArrangement = Arrangement.spacedBy(10.dp)
                 ) {
                     items(leads) { lead ->
-                        LeadItemCard(lead = lead, onSalesToggle = onSalesToggle)
+                        LeadItemCard(lead = lead)
                     }
                 }
             }
@@ -327,8 +299,7 @@ fun AdminLeadsScreen(
 
 @Composable
 fun LeadItemCard(
-    lead: Lead,
-    onSalesToggle: (Lead) -> Unit
+    lead: Lead
 ) {
     // Resolve status color
     val statusColor = when (lead.status) {
@@ -382,26 +353,6 @@ fun LeadItemCard(
                         fontFamily = NunitoFamily
                     )
                 }
-            }
-
-            // Sales Done Switch/Checkbox
-            Row(
-                verticalAlignment = Alignment.CenterVertically,
-                modifier = Modifier.clickable { onSalesToggle(lead) }
-            ) {
-                Text(
-                    text = "Sales Done",
-                    fontSize = 13.sp,
-                    fontFamily = NunitoFamily,
-                    fontWeight = FontWeight.SemiBold,
-                    color = Color(0xFF475569),
-                    modifier = Modifier.padding(end = 8.dp)
-                )
-                Checkbox(
-                    checked = lead.salesDone,
-                    onCheckedChange = { onSalesToggle(lead) },
-                    colors = CheckboxDefaults.colors(checkedColor = Color(0xFF16A34A))
-                )
             }
         }
     }

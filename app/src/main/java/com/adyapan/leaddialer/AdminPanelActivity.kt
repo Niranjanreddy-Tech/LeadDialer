@@ -113,10 +113,7 @@ class AdminPanelActivity : AppCompatActivity() {
                     loadFragment(AdminLeavesFragment(), "Leaves")
                     fab.hide()
                 }
-                R.id.navAdminSales -> {
-                    loadFragment(AdminSalesFragment(), "Sales")
-                    fab.hide()
-                }
+
                 R.id.navAdminMessages -> {
                     loadFragment(AdminInboxFragment(), "Messages")
                     fab.hide()

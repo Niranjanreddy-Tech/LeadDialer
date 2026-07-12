@@ -233,11 +233,7 @@ class IncomingCallReceiver : BroadcastReceiver() {
         }
     }
 
-    /**
-     * Dual-SIM safety check: if the OFFHOOK→IDLE was less than 2s, it was a SIM picker
-     * false trigger — reset timing keys and keep KEY_PENDING armed for the real call.
-     * Otherwise, build a CallRecord and launch CallPopupActivity immediately.
-     */
+
     private fun launchCallPopup(context: Context, prefs: android.content.SharedPreferences, actualEnd: Long) {
         val offhookTime = prefs.getLong(CallManager.KEY_OFFHOOK_TIME, 0L)
         val startTime   = prefs.getLong("call_start_time", 0L)
@@ -249,8 +245,7 @@ class IncomingCallReceiver : BroadcastReceiver() {
 
         val isIncoming  = prefs.getBoolean("is_incoming_call", false)
 
-        // Dual-SIM false trigger: SIM picker OFFHOOK→IDLE < 1s — ignore (for OUTGOING only)
-        // Threshold reduced from 2s → 1s to avoid accidentally resetting real short calls
+
         if (!isIncoming && connectedMs < 1000L) {
             Log.d(TAG, "Connected duration ${connectedMs}ms < 1s — dual-SIM false trigger, resetting timings only")
             prefs.edit()
@@ -259,7 +254,6 @@ class IncomingCallReceiver : BroadcastReceiver() {
                 .putBoolean(CallManager.KEY_CONNECTED, false)
                 .apply()
 
-            // Remove the preliminary auto-log record since this was a false trigger
             if (phone.isNotBlank()) {
                 val callStartTime = prefs.getLong("call_start_time", 0L)
                 CoroutineScope(Dispatchers.IO).launch {
@@ -275,11 +269,7 @@ class IncomingCallReceiver : BroadcastReceiver() {
             return
         }
 
-        // ── Duration: CallLog is MOST ACCURATE — use it as primary source ────────
-        // The OS telephony layer counts duration from actual connection.
-        // callLogDuration == null  → no CallLog entry yet (use fallback calc)
-        // callLogDuration == 0     → OS confirmed call NOT answered (show 0, not ring time)
-        // callLogDuration > 0      → real talk time ✅
+
         val callLogDuration = getCallLogDuration(context, phone, startTime, actualEnd)
         val duration = when {
             callLogDuration != null && callLogDuration > 0 -> {
@@ -288,19 +278,17 @@ class IncomingCallReceiver : BroadcastReceiver() {
                 callLogDuration
             }
             callLogDuration != null && callLogDuration == 0L -> {
-                // CallLog found BUT duration=0 → call was NOT answered (rejected/no answer)
-                // Do NOT use ring time as duration — show 0 correctly
+
                 Log.d(TAG, "CallLog duration=0 → call not answered, setting 0 (ring was ${connectedMs/1000}s)")
                 0L
             }
             else -> {
-                // No CallLog entry found at all — use calculated as last resort
                 Log.d(TAG, "No CallLog entry found — fallback calc: ${connectedMs/1000}s")
                 (connectedMs / 1000).coerceAtLeast(0L)
             }
         }
 
-        // Auto-set status for unanswered calls
+
         val autoStatus = if (duration == 0L) "Not Connected" else "Pending"
 
         val calledAt    = if (startTime > 0L) startTime else actualEnd - (duration * 1000)
@@ -317,20 +305,15 @@ class IncomingCallReceiver : BroadcastReceiver() {
             status    = autoStatus
         )
 
-        // ── GUARANTEED SAVE: Record saved BEFORE popup — popup is just for status selection ──
-        // OUTGOING (from app): preliminary record exists → updateDurationAndStatus updates it ✅
-        // INCOMING / MANUAL:   no preliminary record    → update affects 0 rows → insert fresh ✅
-        // Popup not shown:     record already in DB     → WorkManager verifies duration at +1min ✅
+
         CoroutineScope(Dispatchers.IO).launch {
             try {
                 val dao        = AppDatabase.getInstance(context).callRecordDao()
                 val cleanPhone = phone.filter { it.isDigit() }
 
-                // Step 1: Try to update existing preliminary record (works for outgoing calls from app)
                 dao.updateDurationAndStatus(cleanPhone, calledAt, duration, autoStatus)
 
-                // Step 2: Check if record now exists — if not, INSERT fresh record
-                // This handles: incoming calls, manual dials, and any case where preliminary was missing
+
                 val existing = dao.getByPhoneAndTime(cleanPhone, calledAt)
                 if (existing == null) {
                     dao.insert(record.copy(
@@ -339,14 +322,12 @@ class IncomingCallReceiver : BroadcastReceiver() {
                     ))
                     Log.d(TAG, "AUTO-LOG: fresh record INSERTED for $name ($cleanPhone) — no preliminary existed ✅")
 
-                    // Schedule WorkManager to verify duration from CallLog after 1 min
-                    // (incoming/manual calls didn't schedule this at call-start time)
+
                     CallDurationHealWorker.schedule(context, cleanPhone, name, calledAt)
                 } else {
                     Log.d(TAG, "AUTO-LOG: existing record UPDATED duration=${duration}s status=$autoStatus for $name ✅")
                 }
 
-                // Step 3: Push to Firestore
                 try {
                     FirestoreSource.saveCallRecord(record.copy(
                         phone  = cleanPhone,
@@ -360,8 +341,7 @@ class IncomingCallReceiver : BroadcastReceiver() {
                 Log.e(TAG, "AUTO-LOG: DB save failed: ${e.message}")
             }
 
-            // Step 4: Show popup ONLY for answered calls (duration > 0)
-            // Unanswered/rejected calls are silently logged as "Not Connected" — no popup needed
+
             if (duration > 0L) {
                 CallPopupNotifier.show(context, record, calledAtStr)
                 Log.d(TAG, "Popup fired for ${record.name} | ${record.duration}s ✅")
@@ -371,10 +351,7 @@ class IncomingCallReceiver : BroadcastReceiver() {
         }
     }
 
-    /**
-     * Runs 3 seconds after popup fires to silently correct the DB duration.
-     * NEVER uses runBlocking — fully async to prevent ANR crashes.
-     */
+
     private fun silentlyFixDurationFromCallLog(
         context:   Context,
         prefs:     android.content.SharedPreferences,
