@@ -92,24 +92,35 @@ class CallViewModel(application: Application) : AndroidViewModel(application) {
 
             // 3. Update lead status in Room
             val lead = leadDao.getByPhone(cleanPhone)
-            if (lead != null) {
-                leadDao.update(
-                    lead.copy(
-                        status   = cleanRecord.status,
-                        calledAt = cleanRecord.calledAt,
-                        duration = cleanRecord.duration.toInt()
-                    )
+            val updatedLead = if (lead != null) {
+                val ul = lead.copy(
+                    status   = cleanRecord.status,
+                    calledAt = cleanRecord.calledAt,
+                    duration = cleanRecord.duration.toInt()
                 )
+                leadDao.update(ul)
+                ul
+            } else {
+                null
             }
 
-            // ── STEP A: Push ONLY this one record to RTDB instantly ──────────────────────
-            // This triggers the admin's ValueEventListener within ~100-300ms.
-            // Admin screen updates in real-time WITHOUT waiting for full batch.
+            // ── STEP A: Push ONLY this one record & lead to RTDB instantly ────────────────
+            // This triggers the admin's listeners within ~100-300ms.
+            // Admin dashboard and call history update in real-time WITHOUT waiting for batch sync.
             try {
                 FirestoreSource.saveCallRecord(cleanRecord)
                 Log.d(TAG_CALL_VM, "Instant push: single record synced to RTDB → admin updated")
             } catch (e: Exception) {
-                Log.w(TAG_CALL_VM, "Instant single-record push failed (will retry in batch): ${e.message}")
+                Log.w(TAG_CALL_VM, "Instant single-record push failed: ${e.message}")
+            }
+
+            if (updatedLead != null) {
+                try {
+                    FirestoreSource.saveLead(updatedLead)
+                    Log.d(TAG_CALL_VM, "Instant push: lead counters & status updated in RTDB")
+                } catch (e: Exception) {
+                    Log.w(TAG_CALL_VM, "Instant lead push failed: ${e.message}")
+                }
             }
 
             // 3. Update today's attendance call count automatically
