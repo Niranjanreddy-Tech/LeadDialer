@@ -24,16 +24,21 @@ import kotlinx.coroutines.launch
 object AppStartupHelper {
 
     private const val TAG = "AppStartupHelper"
+    private var batteryPromptShownThisSession = false
 
     // ── 1. OEM Battery Optimization Guide ────────────────────────────────────
 
     /**
      * Directly requests Android OS to whitelist this app from battery optimization.
      * Shows a SYSTEM dialog (not our custom dialog) with just Allow/Deny.
-     * Works on ALL Android devices including all Vivo models.
-     * If user denies, shows again next launch until they allow.
+     * Guarded with session and 24-hour delay checks to prevent infinite loops on onResume.
      */
     fun checkAndShowBatteryGuide(context: Context) {
+        if (batteryPromptShownThisSession) {
+            Log.d(TAG, "Battery guide already shown in this session, skipping to avoid loop")
+            return
+        }
+
         try {
             val pm = context.getSystemService(Context.POWER_SERVICE) as PowerManager
 
@@ -43,8 +48,19 @@ object AppStartupHelper {
                 return
             }
 
+            // Check if shown in the last 24 hours to prevent loops on user Deny/Cancel
+            val prefs = context.getSharedPreferences("AppStartupPrefs", Context.MODE_PRIVATE)
+            val lastShown = prefs.getLong("last_battery_prompt_time", 0L)
+            val now = System.currentTimeMillis()
+            if (now - lastShown < 24 * 60 * 60 * 1000L) {
+                Log.d(TAG, "Battery guide shown in last 24h, skipping to avoid loop")
+                return
+            }
+
+            batteryPromptShownThisSession = true
+            prefs.edit().putLong("last_battery_prompt_time", now).apply()
+
             // Show Android system dialog: "Allow LeadDialer to always run in background?"
-            // User just taps Allow — no settings navigation needed
             val intent = Intent(Settings.ACTION_REQUEST_IGNORE_BATTERY_OPTIMIZATIONS)
             intent.data = Uri.parse("package:${context.packageName}")
             intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
@@ -52,7 +68,6 @@ object AppStartupHelper {
             Log.d(TAG, "System battery optimization dialog shown")
         } catch (e: Exception) {
             Log.e(TAG, "Could not show battery optimization dialog: ${e.message}")
-            // Fallback: open battery optimization list so user can find the app
             try {
                 val fallback = Intent(Settings.ACTION_IGNORE_BATTERY_OPTIMIZATION_SETTINGS)
                 fallback.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
