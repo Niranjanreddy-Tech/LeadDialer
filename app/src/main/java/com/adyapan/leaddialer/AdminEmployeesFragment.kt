@@ -145,15 +145,7 @@ class AdminEmployeesFragment : Fragment() {
             tvTotalConn.text  = summaries.sumOf { it.connected }.toString()
         }
 
-        viewModel.isDayHistoryLoading.observe(viewLifecycleOwner) { loading ->
-            pbRefresh.visibility = if (loading) View.VISIBLE else View.GONE
-            btnRefresh.isEnabled = !loading
-            btnRefresh.alpha     = if (loading) 0.5f else 1.0f
-        }
 
-        viewModel.dayWiseStats.observe(viewLifecycleOwner) { stats ->
-            daySummaryAdapter.submitList(stats)
-        }
 
         // Observe Live Employee Statuses
         lifecycleScope.launch {
