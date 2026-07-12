@@ -185,45 +185,7 @@
                 android:layout_marginTop="2dp"/>
         </LinearLayout>
 
-        <!-- Sales Done card -->
-        <LinearLayout
-            android:layout_width="0dp"
-            android:layout_height="88dp"
-            android:layout_weight="1"
-            android:background="@drawable/bg_neu_card_orange"
-            android:elevation="4dp"
-            android:orientation="vertical"
-            android:gravity="center"
-            android:paddingTop="8dp"
-            android:paddingBottom="8dp">
 
-            <ImageView
-                android:layout_width="20dp"
-                android:layout_height="20dp"
-                android:src="@drawable/ic_nav_sales"
-                app:tint="#FF6A00"
-                android:layout_marginBottom="4dp"/>
-
-            <TextView
-                android:id="@+id/tvTotalSales"
-                android:layout_width="wrap_content"
-                android:layout_height="wrap_content"
-                android:text="0"
-                android:textColor="#FF6A00"
-                android:textSize="20sp"
-                android:fontFamily="@font/poppins_bold"
-                android:includeFontPadding="false"/>
-
-            <TextView
-                android:layout_width="wrap_content"
-                android:layout_height="wrap_content"
-                android:text="Sales"
-                android:textColor="#64748B"
-                android:textSize="10sp"
-                android:fontFamily="@font/poppins_semibold"
-                android:includeFontPadding="false"
-                android:layout_marginTop="2dp"/>
-        </LinearLayout>
 
     </LinearLayout>
 

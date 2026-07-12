@@ -43,15 +43,11 @@ class AdminEmployeesFragment : Fragment() {
     private lateinit var adapter: AdminEmployeeAdapter
 
     private lateinit var rvEmployees    : RecyclerView
-    private lateinit var rvDayWiseStats : RecyclerView
     private lateinit var progress       : ProgressBar
     private lateinit var tvTotalEmp     : TextView
     private lateinit var tvTotalLeads   : TextView
     private lateinit var tvTotalConn    : TextView
-    private lateinit var tvTotalSales   : TextView
     private lateinit var etSearch       : EditText
-
-    private lateinit var daySummaryAdapter: AdminDaySummaryAdapter
 
     private var allSummaries: List<EmployeeSummary> = emptyList()
 
@@ -63,12 +59,10 @@ class AdminEmployeesFragment : Fragment() {
         viewModel = ViewModelProvider(requireActivity())[AdminViewModel::class.java]
 
         rvEmployees  = view.findViewById(R.id.rvEmployees)
-        rvDayWiseStats = view.findViewById(R.id.rvDayWiseStats)
         progress     = view.findViewById(R.id.progressAdmin)
         tvTotalEmp   = view.findViewById(R.id.tvTotalEmployees)
         tvTotalLeads = view.findViewById(R.id.tvTotalAllLeads)
         tvTotalConn  = view.findViewById(R.id.tvTotalConnected)
-        tvTotalSales = view.findViewById(R.id.tvTotalSales)
         etSearch     = view.findViewById(R.id.etSearchEmployee)
 
         val tvManageTlsAdmin = view.findViewById<TextView>(R.id.tvManageTlsAdmin)
@@ -118,55 +112,8 @@ class AdminEmployeesFragment : Fragment() {
             }
         )
 
-        daySummaryAdapter = AdminDaySummaryAdapter()
-
         rvEmployees.layoutManager = LinearLayoutManager(requireContext())
         rvEmployees.adapter = adapter
-
-        rvDayWiseStats.layoutManager = LinearLayoutManager(requireContext())
-        rvDayWiseStats.adapter = daySummaryAdapter
-
-        // ── Tab switcher logic ────────────────────────────────────────────────
-        val btnTabEmployees   = view.findViewById<TextView>(R.id.btnTabEmployees)
-        val btnTabDayHistory  = view.findViewById<TextView>(R.id.btnTabDayHistory)
-        val layoutRefresh     = view.findViewById<android.view.View>(R.id.layoutDayHistoryRefresh)
-        val btnRefresh        = view.findViewById<TextView>(R.id.btnRefreshDayHistory)
-        val pbRefresh         = view.findViewById<android.widget.ProgressBar>(R.id.pbDayHistoryRefresh)
-        val tvHint            = view.findViewById<TextView>(R.id.tvDayHistoryHint)
-
-        btnTabEmployees.setOnClickListener {
-            btnTabEmployees.setBackgroundResource(R.drawable.bg_active_tab)
-            btnTabEmployees.setTextColor(android.graphics.Color.parseColor("#3B82F6"))
-
-            btnTabDayHistory.setBackgroundResource(R.drawable.bg_inactive_tab)
-            btnTabDayHistory.setTextColor(android.graphics.Color.parseColor("#64748B"))
-
-            rvEmployees.visibility  = View.VISIBLE
-            rvDayWiseStats.visibility = View.GONE
-            layoutRefresh.visibility  = View.GONE
-        }
-
-        btnTabDayHistory.setOnClickListener {
-            btnTabDayHistory.setBackgroundResource(R.drawable.bg_active_tab)
-            btnTabDayHistory.setTextColor(android.graphics.Color.parseColor("#3B82F6"))
-
-            btnTabEmployees.setBackgroundResource(R.drawable.bg_inactive_tab)
-            btnTabEmployees.setTextColor(android.graphics.Color.parseColor("#64748B"))
-
-            rvEmployees.visibility    = View.GONE
-            rvDayWiseStats.visibility = View.VISIBLE
-            layoutRefresh.visibility  = View.VISIBLE
-            tvHint.text = "Showing today's data"
-
-            // Load only today's data (1 RTDB read — no cost)
-            viewModel.loadDayHistory(forceAll = false)
-        }
-
-        // Refresh button: load last 30 days
-        btnRefresh.setOnClickListener {
-            tvHint.text = "Showing last 30 days"
-            viewModel.loadDayHistory(forceAll = true)
-        }
 
         etSearch.addTextChangedListener(object : TextWatcher {
             override fun afterTextChanged(s: Editable?) {
@@ -196,7 +143,6 @@ class AdminEmployeesFragment : Fragment() {
             tvTotalEmp.text   = summaries.size.toString()
             tvTotalLeads.text = summaries.sumOf { it.totalLeads }.toString()
             tvTotalConn.text  = summaries.sumOf { it.connected }.toString()
-            tvTotalSales.text = summaries.sumOf { it.salesDone }.toString()
         }
 
         viewModel.isDayHistoryLoading.observe(viewLifecycleOwner) { loading ->
