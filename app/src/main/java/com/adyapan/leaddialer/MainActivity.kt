@@ -305,10 +305,6 @@ class MainActivity : AppCompatActivity(),
                     supportActionBar?.title = "Documents"
                     navView.setCheckedItem(R.id.navDocuments)
                 }
-                is EmployeePerformanceFragment -> {
-                    supportActionBar?.title = "Performance"
-                    navView.setCheckedItem(R.id.navPerformance)
-                }
                 is SettingsFragment -> {
                     supportActionBar?.title = "Settings"
                 }
@@ -627,9 +623,6 @@ class MainActivity : AppCompatActivity(),
                 loadFragment(EmployeeDocumentsFragment(), "Documents")
             }
 
-            R.id.navPerformance -> {
-                loadFragment(EmployeePerformanceFragment(), "Performance")
-            }
 
             R.id.navDirectSale -> {
                 showDirectSaleDialog()

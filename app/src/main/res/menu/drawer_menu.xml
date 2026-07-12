@@ -29,10 +29,7 @@
             android:icon="@android:drawable/ic_menu_save"
             android:title="Documents"/>
 
-        <item
-            android:id="@+id/navPerformance"
-            android:icon="@android:drawable/ic_menu_view"
-            android:title="Performance"/>
+
 
 
 

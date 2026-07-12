@@ -126,10 +126,6 @@ class AdminPanelActivity : AppCompatActivity() {
                     loadFragment(AdminComposeFragment.newInstance("documents"), "Documents")
                     fab.hide()
                 }
-                R.id.navAdminPerformance -> {
-                    loadFragment(AdminComposeFragment.newInstance("performance"), "Performance")
-                    fab.hide()
-                }
                 R.id.navAdminAnnouncements -> {
                     loadFragment(AdminComposeFragment.newInstance("announcements"), "Announcements")
                     fab.hide()
@@ -384,7 +380,6 @@ class AdminComposeFragment : Fragment() {
                             onPublishThoughtClick = { activityInstance.showThoughtOfDayDialog() }
                         )
                         "documents" -> DocumentsScreen()
-                        "performance" -> PerformanceScreen(viewModel)
                         "recruitment" -> AdminRecruitmentScreen()
 
                         "announcements" -> AnnouncementsScreen()
