@@ -154,6 +154,10 @@ class CallPopupActivity : AppCompatActivity() {
             }
         }
 
+        view.findViewById<Button>(R.id.btnAiSummary)?.setOnClickListener {
+            showAiSummaryDialog(record)
+        }
+
 
         val brochureStatuses  = setOf("Interested")
         val messageOnlyStatuses = setOf("Busy", "Not Connected")
@@ -172,7 +176,19 @@ class CallPopupActivity : AppCompatActivity() {
                 }
             }
 
-            callViewModel.saveRecord(record.copy(status = selected))
+            val updatedRecord = record.copy(status = selected)
+            callViewModel.saveRecord(updatedRecord)
+
+            // Asynchronously generate AI Call Summary in background
+            lifecycleScope.launch(Dispatchers.IO) {
+                val audioFile = CallAudioRecorder.getLatestRecording(this@CallPopupActivity, record.phone)
+                val aiResult  = GeminiCallSummarizer.generateSummary(updatedRecord, audioFile)
+                val aiRecord  = updatedRecord.copy(
+                    aiSummary = aiResult.aiSummary,
+                    aiFullDetails = aiResult.aiFullDetails
+                )
+                callViewModel.saveRecord(aiRecord)
+            }
 
             CalledNumbersCache.clear(this)
             val willShowWa = (selected in brochureStatuses) || (selected in messageOnlyStatuses)
@@ -747,5 +763,33 @@ class CallPopupActivity : AppCompatActivity() {
         }
 
         saveDialog.show()
+    }
+
+    private fun showAiSummaryDialog(record: CallRecord) {
+        val progressDialog = AlertDialog.Builder(this)
+            .setTitle("Analyzing Call with AI...")
+            .setMessage("Generating full call details & 3 key takeaways...")
+            .setCancelable(false)
+            .create()
+        progressDialog.show()
+
+        lifecycleScope.launch(Dispatchers.IO) {
+            val audioFile = CallAudioRecorder.getLatestRecording(this@CallPopupActivity, record.phone)
+            val result = GeminiCallSummarizer.generateSummary(record, audioFile)
+
+            withContext(Dispatchers.Main) {
+                progressDialog.dismiss()
+
+                val dialogView = layoutInflater.inflate(R.layout.dialog_ai_summary, null)
+                dialogView.findViewById<TextView>(R.id.tvAiFullDetails).text = result.aiFullDetails
+                dialogView.findViewById<TextView>(R.id.tvAiTop3).text = result.aiSummary
+
+                AlertDialog.Builder(this@CallPopupActivity)
+                    .setTitle("✨ AI Call Summary")
+                    .setView(dialogView)
+                    .setPositiveButton("Close", null)
+                    .show()
+            }
+        }
     }
 }

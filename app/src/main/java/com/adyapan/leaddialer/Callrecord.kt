@@ -19,5 +19,7 @@ data class CallRecord(
     val duration: Long,
     val calledAt: Long,
     val status: String = "Pending",
-    val note: String = ""          // Custom message written by employee (e.g. "Will call back tomorrow")
-) : Parcelable
+    val note: String = "",          // Custom message written by employee
+    val aiSummary: String = "",     // Top 3 key takeaways
+    val aiFullDetails: String = ""  // Complete detailed breakdown
+) : Parcelable

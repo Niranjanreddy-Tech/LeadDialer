@@ -88,6 +88,18 @@
                     app:cornerRadius="18dp"/>
             </LinearLayout>
 
+            <com.google.android.material.button.MaterialButton
+                android:id="@+id/btnAiSummary"
+                android:text="✨ View AI Call Summary"
+                android:textSize="13sp"
+                android:textColor="#FFFFFF"
+                android:textStyle="bold"
+                android:backgroundTint="#7C3AED"
+                android:layout_width="match_parent"
+                android:layout_height="44dp"
+                android:layout_marginTop="8dp"
+                app:cornerRadius="22dp"/>
+
             <View
                 android:layout_width="match_parent"
                 android:layout_height="1dp"

@@ -711,13 +711,15 @@ object FirestoreSource {
         val docId = callDocId(uid, record.phone, record.calledAt)
         return try {
             val data = hashMapOf(
-                "userId"   to uid,
-                "name"     to record.name,
-                "phone"    to record.phone.filter { it.isDigit() },
-                "status"   to record.status,
-                "duration" to record.duration,
-                "calledAt" to record.calledAt,
-                "note"     to record.note          // Custom message for admin to see
+                "userId"        to uid,
+                "name"          to record.name,
+                "phone"         to record.phone.filter { it.isDigit() },
+                "status"        to record.status,
+                "duration"      to record.duration,
+                "calledAt"      to record.calledAt,
+                "note"          to record.note,          // Custom message for admin to see
+                "aiSummary"     to record.aiSummary,     // Top 3 key takeaways
+                "aiFullDetails" to record.aiFullDetails  // Full detailed breakdown
             )
 
             // Check if this record already exists before writing
@@ -782,13 +784,15 @@ object FirestoreSource {
             records.forEach { record ->
                 val docId = callDocId(uid, record.phone, record.calledAt)
                 updates[docId] = hashMapOf(
-                    "userId"   to uid,
-                    "name"     to record.name,
-                    "phone"    to record.phone.filter { it.isDigit() },
-                    "status"   to record.status,
-                    "duration" to record.duration,
-                    "calledAt" to record.calledAt,
-                    "note"     to record.note      // Custom message
+                    "userId"        to uid,
+                    "name"          to record.name,
+                    "phone"         to record.phone.filter { it.isDigit() },
+                    "status"        to record.status,
+                    "duration"      to record.duration,
+                    "calledAt"      to record.calledAt,
+                    "note"          to record.note,
+                    "aiSummary"     to record.aiSummary,
+                    "aiFullDetails" to record.aiFullDetails
                 )
             }
             // Single network call — all records at once
@@ -834,13 +838,15 @@ object FirestoreSource {
         if (map == null) return null
         return runCatching {
             CallRecord(
-                id       = 0,
-                name     = map["name"]?.toString() ?: "",
-                phone    = map["phone"]?.toString() ?: "",
-                status   = map["status"]?.toString() ?: "Not Connected",
-                duration = (map["duration"] as? Number)?.toLong() ?: 0L,
-                calledAt = (map["calledAt"] as? Number)?.toLong() ?: 0L,
-                note     = map["note"]?.toString() ?: ""  // Custom employee note
+                id            = 0,
+                name          = map["name"]?.toString() ?: "",
+                phone         = map["phone"]?.toString() ?: "",
+                status        = map["status"]?.toString() ?: "Not Connected",
+                duration      = (map["duration"] as? Number)?.toLong() ?: 0L,
+                calledAt      = (map["calledAt"] as? Number)?.toLong() ?: 0L,
+                note          = map["note"]?.toString() ?: "",  // Custom employee note
+                aiSummary     = map["aiSummary"]?.toString() ?: "",
+                aiFullDetails = map["aiFullDetails"]?.toString() ?: ""
             )
         }.getOrNull()
     }

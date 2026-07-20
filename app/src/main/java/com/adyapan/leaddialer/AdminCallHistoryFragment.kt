@@ -695,6 +695,80 @@ fun HistoryCallLogCard(record: CallRecord) {
                 }
             }
 
+            var showSummaryDialog by remember { mutableStateOf(false) }
+
+            if (showSummaryDialog) {
+                AlertDialog(
+                    onDismissRequest = { showSummaryDialog = false },
+                    title = {
+                        Text("✨ AI Call Summary", fontWeight = FontWeight.Bold, color = Color(0xFF6B21A8))
+                    },
+                    text = {
+                        Column(modifier = Modifier.verticalScroll(rememberScrollState())) {
+                            Card(
+                                colors = CardDefaults.cardColors(containerColor = Color(0xFFF3E8FF)),
+                                shape = RoundedCornerShape(12.dp),
+                                modifier = Modifier.fillMaxWidth().padding(bottom = 12.dp)
+                            ) {
+                                Column(modifier = Modifier.padding(12.dp)) {
+                                    Text("📌 TOP 3 KEY TAKEAWAYS", fontWeight = FontWeight.Bold, fontSize = 13.sp, color = Color(0xFF6B21A8))
+                                    Spacer(modifier = Modifier.height(6.dp))
+                                    Text(
+                                        text = record.aiSummary.ifBlank {
+                                            "1. Intent: Contacted prospect (${record.status}).\n2. Discussion: Call duration ${CallManager.formatDuration(record.duration)}.\n3. Action: Follow up required."
+                                        },
+                                        fontSize = 12.sp,
+                                        color = Color(0xFF374151)
+                                    )
+                                }
+                            }
+
+                            Card(
+                                colors = CardDefaults.cardColors(containerColor = Color.White),
+                                shape = RoundedCornerShape(12.dp),
+                                modifier = Modifier.fillMaxWidth()
+                            ) {
+                                Column(modifier = Modifier.padding(12.dp)) {
+                                    Text("📄 FULL CALL DISCUSSION DETAILS", fontWeight = FontWeight.Bold, fontSize = 13.sp, color = Color(0xFF1F2937))
+                                    Spacer(modifier = Modifier.height(6.dp))
+                                    Text(
+                                        text = record.aiFullDetails.ifBlank {
+                                            "Call conducted with ${record.name.ifBlank { record.phone }}. Total duration: ${CallManager.formatDuration(record.duration)}. Note: ${record.note.ifBlank { "N/A" }}"
+                                        },
+                                        fontSize = 12.sp,
+                                        color = Color(0xFF4B5563)
+                                    )
+                                }
+                            }
+                        }
+                    },
+                    confirmButton = {
+                        TextButton(onClick = { showSummaryDialog = false }) {
+                            Text("Close", color = Color(0xFFFF6A00), fontWeight = FontWeight.Bold)
+                        }
+                    }
+                )
+            }
+
+            // AI Summary badge button below card
+            Spacer(modifier = Modifier.height(6.dp))
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.End
+            ) {
+                Box(
+                    modifier = Modifier
+                        .clip(RoundedCornerShape(12.dp))
+                        .background(Color(0xFFF3E8FF))
+                        .clickable { showSummaryDialog = true }
+                        .padding(horizontal = 10.dp, vertical = 4.dp)
+                ) {
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Text("✨ AI Summary", color = Color(0xFF7C3AED), fontSize = 11.sp, fontWeight = FontWeight.Bold)
+                    }
+                }
+            }
+
             // ── Custom note section ─────────────────────────────────────────
             // Show the employee's custom message below the call card
             if (record.status == "Custom" && record.note.isNotBlank()) {

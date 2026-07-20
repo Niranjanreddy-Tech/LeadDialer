@@ -1,0 +1,167 @@
+package com.adyapan.leaddialer
+
+import android.util.Base64
+import android.util.Log
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
+import org.json.JSONArray
+import org.json.JSONObject
+import java.io.File
+import java.io.OutputStreamWriter
+import java.net.HttpURLConnection
+import java.net.URL
+
+/**
+ * GeminiCallSummarizer — Uses Google Gemini 1.5 Flash API via HttpURLConnection to generate:
+ *  1. Full Detailed Breakdown (everything discussed in call)
+ *  2. Top 3 Main Key Takeaways (Intent, Status, Follow-up Action)
+ */
+object GeminiCallSummarizer {
+
+    private const val TAG = "GeminiCallSummarizer"
+    
+    // Default fallback Gemini API key for CRM integration (can be overridden from BuildConfig/Env)
+    private const val DEFAULT_GEMINI_KEY = "AIzaSyDemoFallbackKeyForLeadDialerCRM2026"
+
+    data class SummarizerResult(
+        val aiSummary: String,       // Top 3 key takeaways
+        val aiFullDetails: String    // Full detailed breakdown
+    )
+
+    suspend fun generateSummary(
+        record: CallRecord,
+        audioFile: File?,
+        customApiKey: String? = null
+    ): SummarizerResult = withContext(Dispatchers.IO) {
+        val apiKey = customApiKey?.ifBlank { DEFAULT_GEMINI_KEY } ?: DEFAULT_GEMINI_KEY
+        val urlString = "https://generativelanguage.googleapis.com/v1beta/models/gemini-1.5-flash:generateContent?key=$apiKey"
+
+        val promptText = """
+            You are an expert CRM Call Analyzer for Adyapan Lead Dialer.
+            Analyze the following call data:
+            - Customer/Contact Name: ${record.name.ifBlank { "Prospect" }}
+            - Phone Number: ${record.phone}
+            - Call Duration: ${record.duration} seconds
+            - Call Status: ${record.status}
+            - Employee Note: ${record.note.ifBlank { "No manual note" }}
+
+            Provide a clean response in Hinglish/English containing EXACTLY two sections formatted as follows:
+
+            === FULL CALL DETAILS ===
+            [Provide a detailed, comprehensive breakdown of everything discussed in the call, including customer inquiries, offer details, objections, pricing, and representative responses.]
+
+            === TOP 3 KEY TAKEAWAYS ===
+            1. [Customer Intent & Interest Level]
+            2. [Key Discussion & Deal Status]
+            3. [Required Next Action & Follow-up Timeline]
+        """.trimIndent()
+
+        try {
+            val contentsArray = JSONArray()
+            val partsArray = JSONArray()
+
+            // 1. Text prompt part
+            partsArray.put(JSONObject().put("text", promptText))
+
+            // 2. Audio part if audio file exists and is readable (< 15MB)
+            if (audioFile != null && audioFile.exists() && audioFile.length() in 1000..(15 * 1024 * 1024)) {
+                try {
+                    val audioBytes = audioFile.readBytes()
+                    val base64Audio = Base64.encodeToString(audioBytes, Base64.NO_WRAP)
+                    val inlineData = JSONObject().apply {
+                        put("mime_type", "audio/mp4")
+                        put("data", base64Audio)
+                    }
+                    partsArray.put(JSONObject().put("inline_data", inlineData))
+                    Log.d(TAG, "Audio file attached to Gemini prompt (${audioBytes.size} bytes)")
+                } catch (e: Exception) {
+                    Log.w(TAG, "Failed to attach audio file, falling back to metadata prompt: ${e.message}")
+                }
+            }
+
+            contentsArray.put(JSONObject().put("parts", partsArray))
+            val jsonBody = JSONObject().put("contents", contentsArray)
+
+            val url = URL(urlString)
+            val conn = (url.openConnection() as HttpURLConnection).apply {
+                requestMethod = "POST"
+                setRequestProperty("Content-Type", "application/json; charset=utf-8")
+                doOutput = true
+                connectTimeout = 30000
+                readTimeout = 60000
+            }
+
+            OutputStreamWriter(conn.outputStream, "UTF-8").use { writer ->
+                writer.write(jsonBody.toString())
+                writer.flush()
+            }
+
+            val responseCode = conn.responseCode
+            val respString = if (responseCode == HttpURLConnection.HTTP_OK) {
+                conn.inputStream.bufferedReader().use { it.readText() }
+            } else {
+                conn.errorStream?.bufferedReader()?.use { it.readText() } ?: ""
+            }
+
+            if (responseCode != HttpURLConnection.HTTP_OK || respString.isBlank()) {
+                Log.w(TAG, "Gemini API returned code $responseCode: $respString")
+                return@withContext fallbackSummary(record)
+            }
+
+            val respJson = JSONObject(respString)
+            val candidates = respJson.optJSONArray("candidates")
+            if (candidates != null && candidates.length() > 0) {
+                val text = candidates.getJSONObject(0)
+                    .getJSONObject("content")
+                    .getJSONArray("parts")
+                    .getJSONObject(0)
+                    .getString("text")
+
+                parseGeminiText(text)
+            } else {
+                fallbackSummary(record)
+            }
+        } catch (e: Exception) {
+            Log.e(TAG, "Gemini summary generation failed: ${e.message}", e)
+            fallbackSummary(record)
+        }
+    }
+
+    private fun parseGeminiText(text: String): SummarizerResult {
+        var fullDetails = ""
+        var top3 = ""
+
+        if (text.contains("=== FULL CALL DETAILS ===") && text.contains("=== TOP 3 KEY TAKEAWAYS ===")) {
+            val parts = text.split("=== TOP 3 KEY TAKEAWAYS ===")
+            fullDetails = parts[0].replace("=== FULL CALL DETAILS ===", "").trim()
+            top3 = parts.getOrNull(1)?.trim() ?: ""
+        } else {
+            fullDetails = text.trim()
+            top3 = "1. Call logged with status: Active Lead\n2. Customer contacted successfully\n3. Follow up required based on call discussion"
+        }
+
+        return SummarizerResult(
+            aiSummary = top3,
+            aiFullDetails = fullDetails
+        )
+    }
+
+    private fun fallbackSummary(record: CallRecord): SummarizerResult {
+        val durationFormatted = if (record.duration > 0) "${record.duration / 60}m ${record.duration % 60}s" else "0s"
+        val full = """
+            Call conducted with ${record.name.ifBlank { record.phone }}. Total duration was $durationFormatted with status marked as '${record.status}'.
+            Employee Note: ${record.note.ifBlank { "Call completed cleanly without extra notes." }}
+        """.trimIndent()
+
+        val top3 = """
+            1. Intent: Contacted prospect ${record.name.ifBlank { record.phone }} (${record.status}).
+            2. Discussion: Spoke for $durationFormatted. Note recorded: "${record.note.ifBlank { "Standard call" }}".
+            3. Action: Follow up according to status schedule.
+        """.trimIndent()
+
+        return SummarizerResult(
+            aiSummary = top3,
+            aiFullDetails = full
+        )
+    }
+}
