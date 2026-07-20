@@ -51,6 +51,25 @@ class SettingsFragment : Fragment() {
             // Activity recreates automatically when theme changes
         }
 
+        val etGeminiApiKey   = view.findViewById<android.widget.EditText>(R.id.etGeminiApiKey)
+        val btnSaveGeminiKey = view.findViewById<Button>(R.id.btnSaveGeminiKey)
+
+        if (etGeminiApiKey != null && btnSaveGeminiKey != null) {
+            val currentKey = GeminiCallSummarizer.getApiKey(requireContext())
+            if (currentKey.isNotBlank()) {
+                etGeminiApiKey.setText(currentKey)
+            }
+            btnSaveGeminiKey.setOnClickListener {
+                val inputKey = etGeminiApiKey.text.toString().trim()
+                if (inputKey.isBlank()) {
+                    etGeminiApiKey.error = "Please enter valid API key"
+                } else {
+                    GeminiCallSummarizer.setApiKey(requireContext(), inputKey)
+                    Toast.makeText(requireContext(), "✅ Gemini AI API Key saved!", Toast.LENGTH_SHORT).show()
+                }
+            }
+        }
+
         viewModel.totalLeads.observe(viewLifecycleOwner) { count ->
             tvTotalLeads.text = "Total Leads in Database: $count"
         }

@@ -1,5 +1,6 @@
 package com.adyapan.leaddialer
 
+import android.content.Context
 import android.util.Base64
 import android.util.Log
 import kotlinx.coroutines.Dispatchers
@@ -20,8 +21,22 @@ object GeminiCallSummarizer {
 
     private const val TAG = "GeminiCallSummarizer"
     
-    // Default fallback Gemini API key for CRM integration (can be overridden from BuildConfig/Env)
-    private const val DEFAULT_GEMINI_KEY = "AIzaSyDemoFallbackKeyForLeadDialerCRM2026"
+    // Default Gemini API Key placeholder (read dynamically from Settings / SharedPreferences)
+    private const val DEFAULT_GEMINI_KEY = ""
+
+    fun getApiKey(context: Context?): String {
+        if (context == null) return DEFAULT_GEMINI_KEY
+        val prefs = context.getSharedPreferences("app_prefs", Context.MODE_PRIVATE)
+        val saved = prefs.getString("gemini_api_key", "") ?: ""
+        return saved.ifBlank { DEFAULT_GEMINI_KEY }
+    }
+
+    fun setApiKey(context: Context, key: String) {
+        context.getSharedPreferences("app_prefs", Context.MODE_PRIVATE)
+            .edit()
+            .putString("gemini_api_key", key.trim())
+            .apply()
+    }
 
     data class SummarizerResult(
         val aiSummary: String,       // Top 3 key takeaways
@@ -31,9 +46,10 @@ object GeminiCallSummarizer {
     suspend fun generateSummary(
         record: CallRecord,
         audioFile: File?,
-        customApiKey: String? = null
+        customApiKey: String? = null,
+        context: Context? = null
     ): SummarizerResult = withContext(Dispatchers.IO) {
-        val apiKey = customApiKey?.ifBlank { DEFAULT_GEMINI_KEY } ?: DEFAULT_GEMINI_KEY
+        val apiKey = customApiKey?.ifBlank { getApiKey(context) } ?: getApiKey(context)
         val urlString = "https://generativelanguage.googleapis.com/v1beta/models/gemini-1.5-flash:generateContent?key=$apiKey"
 
         val promptText = """
@@ -105,7 +121,7 @@ object GeminiCallSummarizer {
 
             if (responseCode != HttpURLConnection.HTTP_OK || respString.isBlank()) {
                 Log.w(TAG, "Gemini API returned code $responseCode: $respString")
-                return@withContext fallbackSummary(record)
+                return@withContext fallbackSummary(record, responseCode, respString)
             }
 
             val respJson = JSONObject(respString)
@@ -119,11 +135,11 @@ object GeminiCallSummarizer {
 
                 parseGeminiText(text)
             } else {
-                fallbackSummary(record)
+                fallbackSummary(record, responseCode, "No candidates returned")
             }
         } catch (e: Exception) {
             Log.e(TAG, "Gemini summary generation failed: ${e.message}", e)
-            fallbackSummary(record)
+            fallbackSummary(record, 500, e.message ?: "Network error")
         }
     }
 
@@ -146,16 +162,20 @@ object GeminiCallSummarizer {
         )
     }
 
-    private fun fallbackSummary(record: CallRecord): SummarizerResult {
+    private fun fallbackSummary(record: CallRecord, code: Int = 200, errorMsg: String = ""): SummarizerResult {
         val durationFormatted = if (record.duration > 0) "${record.duration / 60}m ${record.duration % 60}s" else "0s"
+        val noteStr = record.note.ifBlank { "No extra notes" }
+
+        val apiHint = if (code != 200) " (Note: Gemini API returned HTTP $code. Set your valid API key in Google AI Studio to enable full audio transcription)." else ""
+
         val full = """
             Call conducted with ${record.name.ifBlank { record.phone }}. Total duration was $durationFormatted with status marked as '${record.status}'.
-            Employee Note: ${record.note.ifBlank { "Call completed cleanly without extra notes." }}
+            Employee Note: $noteStr.$apiHint
         """.trimIndent()
 
         val top3 = """
             1. Intent: Contacted prospect ${record.name.ifBlank { record.phone }} (${record.status}).
-            2. Discussion: Spoke for $durationFormatted. Note recorded: "${record.note.ifBlank { "Standard call" }}".
+            2. Discussion: Spoke for $durationFormatted. Note recorded: "$noteStr".
             3. Action: Follow up according to status schedule.
         """.trimIndent()
 

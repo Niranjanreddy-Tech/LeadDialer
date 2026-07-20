@@ -182,7 +182,7 @@ class CallPopupActivity : AppCompatActivity() {
             // Asynchronously generate AI Call Summary in background
             lifecycleScope.launch(Dispatchers.IO) {
                 val audioFile = CallAudioRecorder.getLatestRecording(this@CallPopupActivity, record.phone)
-                val aiResult  = GeminiCallSummarizer.generateSummary(updatedRecord, audioFile)
+                val aiResult  = GeminiCallSummarizer.generateSummary(updatedRecord, audioFile, context = this@CallPopupActivity)
                 val aiRecord  = updatedRecord.copy(
                     aiSummary = aiResult.aiSummary,
                     aiFullDetails = aiResult.aiFullDetails
@@ -775,7 +775,7 @@ class CallPopupActivity : AppCompatActivity() {
 
         lifecycleScope.launch(Dispatchers.IO) {
             val audioFile = CallAudioRecorder.getLatestRecording(this@CallPopupActivity, record.phone)
-            val result = GeminiCallSummarizer.generateSummary(record, audioFile)
+            val result = GeminiCallSummarizer.generateSummary(record, audioFile, context = this@CallPopupActivity)
 
             withContext(Dispatchers.Main) {
                 progressDialog.dismiss()
