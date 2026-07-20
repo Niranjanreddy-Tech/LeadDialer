@@ -16,19 +16,18 @@ import java.net.URL
  * GeminiCallSummarizer — Uses Google Gemini 1.5 Flash API via HttpURLConnection to generate:
  *  1. Full Detailed Breakdown (everything discussed in call)
  *  2. Top 3 Main Key Takeaways (Intent, Status, Follow-up Action)
+ *
+ * Security: Fetches Gemini API key dynamically from Firebase Realtime Database (`rtdb_config/gemini_api_key`)
+ * or SharedPreferences cache. Key is never exposed in the UI or hardcoded in source.
  */
 object GeminiCallSummarizer {
 
     private const val TAG = "GeminiCallSummarizer"
-    
-    // Default Gemini API Key placeholder (read dynamically from Settings / SharedPreferences)
-    private const val DEFAULT_GEMINI_KEY = ""
 
     fun getApiKey(context: Context?): String {
-        if (context == null) return DEFAULT_GEMINI_KEY
+        if (context == null) return ""
         val prefs = context.getSharedPreferences("app_prefs", Context.MODE_PRIVATE)
-        val saved = prefs.getString("gemini_api_key", "") ?: ""
-        return saved.ifBlank { DEFAULT_GEMINI_KEY }
+        return prefs.getString("gemini_api_key", "") ?: ""
     }
 
     fun setApiKey(context: Context, key: String) {
@@ -36,6 +35,36 @@ object GeminiCallSummarizer {
             .edit()
             .putString("gemini_api_key", key.trim())
             .apply()
+    }
+
+    private suspend fun fetchRemoteApiKey(context: Context?): String = withContext(Dispatchers.IO) {
+        val cached = getApiKey(context)
+        if (cached.isNotBlank()) return@withContext cached
+
+        return@withContext runCatching {
+            val db = com.google.firebase.database.FirebaseDatabase.getInstance()
+
+            // Check Location 1: rtdb_config/gemini_api_key
+            var snap = com.google.android.gms.tasks.Tasks.await(db.getReference("rtdb_config").child("gemini_api_key").get())
+            var remoteKey = snap.value?.toString()?.trim() ?: ""
+
+            // Check Location 2: dailyStats/gemini_api_key (from screenshot)
+            if (remoteKey.isBlank()) {
+                snap = com.google.android.gms.tasks.Tasks.await(db.getReference("dailyStats").child("gemini_api_key").get())
+                remoteKey = snap.value?.toString()?.trim() ?: ""
+            }
+
+            // Check Location 3: root gemini_api_key
+            if (remoteKey.isBlank()) {
+                snap = com.google.android.gms.tasks.Tasks.await(db.getReference("gemini_api_key").get())
+                remoteKey = snap.value?.toString()?.trim() ?: ""
+            }
+
+            if (remoteKey.isNotBlank() && context != null) {
+                setApiKey(context, remoteKey)
+            }
+            remoteKey
+        }.getOrDefault("")
     }
 
     data class SummarizerResult(
@@ -49,7 +78,11 @@ object GeminiCallSummarizer {
         customApiKey: String? = null,
         context: Context? = null
     ): SummarizerResult = withContext(Dispatchers.IO) {
-        val apiKey = customApiKey?.ifBlank { getApiKey(context) } ?: getApiKey(context)
+        var apiKey = customApiKey?.ifBlank { fetchRemoteApiKey(context) } ?: fetchRemoteApiKey(context)
+        if (apiKey.isBlank()) {
+            apiKey = getApiKey(context)
+        }
+
         val urlString = "https://generativelanguage.googleapis.com/v1beta/models/gemini-1.5-flash:generateContent?key=$apiKey"
 
         val promptText = """
@@ -166,7 +199,7 @@ object GeminiCallSummarizer {
         val durationFormatted = if (record.duration > 0) "${record.duration / 60}m ${record.duration % 60}s" else "0s"
         val noteStr = record.note.ifBlank { "No extra notes" }
 
-        val apiHint = if (code != 200) " (Note: Gemini API returned HTTP $code. Set your valid API key in Google AI Studio to enable full audio transcription)." else ""
+        val apiHint = if (code != 200) " (Note: Gemini API returned HTTP $code. Set valid API key in Firebase node rtdb_config/gemini_api_key)." else ""
 
         val full = """
             Call conducted with ${record.name.ifBlank { record.phone }}. Total duration was $durationFormatted with status marked as '${record.status}'.
