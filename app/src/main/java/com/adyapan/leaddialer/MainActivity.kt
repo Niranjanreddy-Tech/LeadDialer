@@ -627,10 +627,6 @@ class MainActivity : AppCompatActivity(),
             }
 
 
-            R.id.navDirectSale -> {
-                showDirectSaleDialog()
-            }
-
             R.id.navSettings -> {
                 loadFragment(SettingsFragment(), "Settings")
             }

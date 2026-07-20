@@ -69,8 +69,11 @@ object FirestoreSource {
     private fun leadDocId(uid: String, phone: String) =
         "${uid}_${phone.filter { it.isDigit() }}"
 
-    private fun callDocId(uid: String, phone: String, calledAt: Long) =
-        "${uid}_${phone.filter { it.isDigit() }}_$calledAt"
+    private fun callDocId(uid: String, phone: String, calledAt: Long): String {
+        val cleanPhone = phone.filter { it.isDigit() }.takeLast(10)
+        val minuteTs   = (calledAt / 60_000L) * 60_000L
+        return "${uid}_${cleanPhone}_$minuteTs"
+    }
 
     private fun attendDocId(uid: String, date: String) =
         "${uid}_${date.replace("/", "-")}"

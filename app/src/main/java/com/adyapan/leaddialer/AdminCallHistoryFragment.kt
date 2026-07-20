@@ -94,8 +94,16 @@ class AdminCallHistoryFragment : Fragment() {
                         }.getOrNull()
                     }
 
+                    val deduped = records.groupBy { rec ->
+                        val cleanPhone = rec.phone.filter { it.isDigit() }.takeLast(10)
+                        val minuteTs   = (rec.calledAt / 60_000L) * 60_000L
+                        "${cleanPhone}_$minuteTs"
+                    }.values.map { group ->
+                        group.maxByOrNull { it.duration } ?: group.first()
+                    }.sortedByDescending { it.calledAt }
+
                     cachedRecordsState.clear()
-                    cachedRecordsState.addAll(records)
+                    cachedRecordsState.addAll(deduped)
                     isLoadingState.value = false
                 }
 
