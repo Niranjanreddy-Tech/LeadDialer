@@ -96,8 +96,9 @@ class AdminCallHistoryFragment : Fragment() {
 
                     val deduped = records.groupBy { rec ->
                         val cleanPhone = rec.phone.filter { it.isDigit() }.takeLast(10)
-                        val minuteTs   = (rec.calledAt / 60_000L) * 60_000L
-                        "${cleanPhone}_$minuteTs"
+                        val timeBucket = (rec.calledAt / 300_000L) * 300_000L
+                        val phoneKey   = if (cleanPhone.isBlank()) rec.phone else cleanPhone
+                        "${phoneKey}_$timeBucket"
                     }.values.map { group ->
                         group.maxByOrNull { it.duration } ?: group.first()
                     }.sortedByDescending { it.calledAt }

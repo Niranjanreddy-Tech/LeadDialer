@@ -351,7 +351,20 @@ class IncomingCallReceiver : BroadcastReceiver() {
                     Log.w(TAG, "AUTO-LOG: Firestore push failed (offline queue will retry): ${fe.message}")
                 }
 
-                if (duration > 0L) {
+                val isHR = prefs.getBoolean("is_hr_user", false) || FirestoreSource.isHR
+
+                if (isHR) {
+                    // HR calls: Auto-save directly without popup!
+                    val hrStatus = if (duration > 0L) "Connected" else "Not Connected"
+                    val hrRecord = record.copy(status = hrStatus)
+                    dao.updateDurationAndStatus(cleanPhone, calledAt, duration, hrStatus)
+                    try {
+                        FirestoreSource.saveCallRecord(hrRecord)
+                    } catch (fe: Exception) {
+                        Log.w(TAG, "HR Auto-log push failed: ${fe.message}")
+                    }
+                    Log.d(TAG, "HR call ended: Auto-saved without popup! status=$hrStatus duration=${duration}s ✅")
+                } else if (duration > 0L) {
                     CallPopupNotifier.show(context, record, calledAtStr)
                     Log.d(TAG, "Popup fired for ${record.name} | ${record.duration}s ✅")
                 } else {

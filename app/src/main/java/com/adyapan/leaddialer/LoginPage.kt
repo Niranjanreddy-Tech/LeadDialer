@@ -591,7 +591,7 @@ class LoginPage : AppCompatActivity() {
                 false
             }
 
-            FirestoreSource.setHRStatus(isHR)
+            FirestoreSource.setHRStatus(isHR, this)
 
             if (isHR) {
                 startActivity(Intent(this, HRPanelActivity::class.java))

@@ -51,15 +51,23 @@ object FirestoreSource {
         Log.d(TAG, "setAdminStatus: isAdmin=$isAdmin")
     }
 
-    fun setHRStatus(isUserHR: Boolean) {
+    fun setHRStatus(isUserHR: Boolean, context: Context? = null) {
         isHR = isUserHR
+        context?.getSharedPreferences(CallManager.PREF_NAME, Context.MODE_PRIVATE)
+            ?.edit()
+            ?.putBoolean("is_hr_user", isUserHR)
+            ?.apply()
         Log.d(TAG, "setHRStatus: isHR=$isHR")
     }
 
-    fun clearAdminStatus() {
+    fun clearAdminStatus(context: Context? = null) {
         isAdmin = false
         isHR = false
         adminChecked = false
+        context?.getSharedPreferences(CallManager.PREF_NAME, Context.MODE_PRIVATE)
+            ?.edit()
+            ?.putBoolean("is_hr_user", false)
+            ?.apply()
         Log.d(TAG, "clearAdminStatus: Reset admin/HR flags")
     }
 

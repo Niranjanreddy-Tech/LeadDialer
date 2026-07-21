@@ -311,11 +311,10 @@ class SplashActivity : AppCompatActivity() {
             } catch (e: Exception) {
                 null
             }
-            isHRUser = hrDoc?.exists() ?: false
-            FirestoreSource.setHRStatus(isHRUser)
+            FirestoreSource.setHRStatus(isHRUser, this@SplashActivity)
         } else {
             isHRUser = false
-            FirestoreSource.setHRStatus(false)
+            FirestoreSource.setHRStatus(false, this@SplashActivity)
         }
 
         routeReady = true
