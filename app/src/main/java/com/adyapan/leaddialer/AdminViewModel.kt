@@ -353,8 +353,34 @@ class AdminViewModel : ViewModel() {
                                         .endAt(todayEnd.toDouble())
                                         .get().await()
 
-                                    var callCount = 0; var callDur = 0; var salesCount = 0
+                                    val userCallsMap = mutableMapOf<String, DataSnapshot>()
                                     snap.children.forEach { rec ->
+                                        val phone = rec.child("phone").value as? String ?: ""
+                                        val cleanPhone = phone.filter { it.isDigit() }.takeLast(10)
+                                        val calledAt = (rec.child("calledAt").value as? Number)?.toLong() ?: 0L
+                                        val timeBucket = (calledAt / 300_000L) * 300_000L
+                                        val key = if (cleanPhone.isBlank()) rec.key ?: "" else "${cleanPhone}_$timeBucket"
+
+                                        val existing = userCallsMap[key]
+                                        if (existing == null) {
+                                            userCallsMap[key] = rec
+                                        } else {
+                                            val newDur = (rec.child("duration").value as? Number)?.toInt() ?: 0
+                                            val oldDur = (existing.child("duration").value as? Number)?.toInt() ?: 0
+                                            val newSt  = rec.child("status").value as? String ?: ""
+                                            val oldSt  = existing.child("status").value as? String ?: ""
+                                            val useNew = when {
+                                                newDur > oldDur -> true
+                                                newDur < oldDur -> false
+                                                newSt != "Dialed" && newSt != "Pending" && (oldSt == "Dialed" || oldSt == "Pending") -> true
+                                                else -> false
+                                            }
+                                            if (useNew) userCallsMap[key] = rec
+                                        }
+                                    }
+
+                                    var callCount = 0; var callDur = 0; var salesCount = 0
+                                    userCallsMap.values.forEach { rec ->
                                         callCount++
                                         callDur += (rec.child("duration").value as? Number)?.toInt() ?: 0
                                         val st = rec.child("status").value as? String ?: ""
