@@ -78,17 +78,19 @@ class CallViewModel(application: Application) : AndroidViewModel(application) {
             val cleanPhone  = record.phone.filter { it.isDigit() }
             val cleanRecord = record.copy(phone = cleanPhone)
 
-            // 1. Try UPDATE first (updates auto-log status from "Dialed" → real status)
+            // 1. Try UPDATE first if existing call record found within 5-minute window
             val dao = AppDatabase.getInstance(getApplication()).callRecordDao()
-            dao.updateDurationAndStatus(
-                phone    = cleanPhone,
-                calledAt = cleanRecord.calledAt,
-                duration = cleanRecord.duration,
-                status   = cleanRecord.status
-            )
-
-            // 2. INSERT as fallback (IGNORE — no-op if update already handled it)
-            repo.insert(cleanRecord)
+            val existingRecord = dao.getByPhoneAndTime(cleanPhone, cleanRecord.calledAt)
+            if (existingRecord != null) {
+                dao.updateDurationAndStatus(
+                    phone    = cleanPhone,
+                    calledAt = cleanRecord.calledAt,
+                    duration = if (cleanRecord.duration > 0L) cleanRecord.duration else existingRecord.duration,
+                    status   = cleanRecord.status
+                )
+            } else {
+                repo.insert(cleanRecord)
+            }
 
             // 3. Update lead status in Room
             val lead = leadDao.getByPhone(cleanPhone)

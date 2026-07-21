@@ -65,10 +65,10 @@ interface CallRecordDao {
 }
 
 // ── Convenience wrappers: callers use (phone, calledAt) — window computed here ──────────────
-// This prevents ALL duplicate record bugs caused by millisecond timestamp drift.
-// Window = ±30 seconds — safe for any real call scenario.
+// This prevents ALL duplicate record bugs caused by timestamp drift and popup delays.
+// Window = 5 minutes (300,000 ms) — safe for any real call scenario.
 
-private const val WINDOW_MS = 30_000L   // 30 seconds
+private const val WINDOW_MS = 300_000L   // 5 minutes (300 seconds)
 
 suspend fun CallRecordDao.updateDurationAndStatus(
     phone: String, calledAt: Long, duration: Long, status: String

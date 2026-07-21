@@ -71,8 +71,8 @@ object FirestoreSource {
 
     private fun callDocId(uid: String, phone: String, calledAt: Long): String {
         val cleanPhone = phone.filter { it.isDigit() }.takeLast(10)
-        val minuteTs   = (calledAt / 60_000L) * 60_000L
-        return "${uid}_${cleanPhone}_$minuteTs"
+        val timeBucket = (calledAt / 300_000L) * 300_000L // 5-minute bucket prevents duplicates across ring/end/popup
+        return "${uid}_${cleanPhone}_$timeBucket"
     }
 
     private fun attendDocId(uid: String, date: String) =
