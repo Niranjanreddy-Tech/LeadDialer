@@ -110,8 +110,18 @@ class CallViewModel(application: Application) : AndroidViewModel(application) {
             // This triggers the admin's listeners within ~100-300ms.
             // Admin dashboard and call history update in real-time WITHOUT waiting for batch sync.
             try {
-                FirestoreSource.saveCallRecord(cleanRecord)
-                Log.d(TAG_CALL_VM, "Instant push: single record synced to RTDB → admin updated")
+                val recordWithAi = if (cleanRecord.aiSummary.isBlank()) {
+                    val audioFile = CallAudioRecorder.getLatestRecording(getApplication(), cleanRecord.phone)
+                    val aiRes = GeminiCallSummarizer.generateSummary(cleanRecord, audioFile, context = getApplication())
+                    cleanRecord.copy(
+                        aiSummary = aiRes.aiSummary,
+                        aiFullDetails = aiRes.aiFullDetails
+                    )
+                } else {
+                    cleanRecord
+                }
+                FirestoreSource.saveCallRecord(recordWithAi)
+                Log.d(TAG_CALL_VM, "Instant push: single record with AI summary synced to RTDB → admin updated")
             } catch (e: Exception) {
                 Log.w(TAG_CALL_VM, "Instant single-record push failed: ${e.message}")
             }
