@@ -211,16 +211,23 @@ object GeminiCallSummarizer {
     private fun fallbackSummary(record: CallRecord, code: Int = 200, errorMsg: String = ""): SummarizerResult {
         val durationFormatted = if (record.duration > 0) "${record.duration / 60}m ${record.duration % 60}s" else "0s"
         val noteStr = record.note.ifBlank { "No extra notes logged." }
-        val nameOrPhone = record.name.ifBlank { record.phone }
-        val statusStr = record.status.ifBlank { "Connected" }
+        
+        val phoneDigits = record.phone.filter { it.isDigit() }.takeLast(10)
+        val nameOrPhone = when {
+            record.name.isNotBlank() && record.name != "Manual Dial" -> record.name
+            phoneDigits.isNotBlank() -> phoneDigits
+            else -> "Prospect"
+        }
+        val phoneDisplay = if (phoneDigits.isNotBlank() && nameOrPhone != phoneDigits) " ($phoneDigits)" else ""
+        val statusStr = if (record.status.isBlank() || record.status == "Pending") "Connected" else record.status
 
         val full = """
             === FULL CALL DETAILS ===
-            • Customer/Prospect: $nameOrPhone (${record.phone})
+            • Customer/Prospect: $nameOrPhone$phoneDisplay
             • Interaction Duration: $durationFormatted
             • Call Outcome / Status: $statusStr
             • Representative Notes: "$noteStr"
-            • Comprehensive Analysis: Interaction completed successfully with $nameOrPhone for $durationFormatted. Call was marked with status '$statusStr'. All representative notes and timestamps logged for team reference.
+            • Comprehensive Analysis: Interaction completed with $nameOrPhone for $durationFormatted. Call status recorded as '$statusStr' with representative notes logged for team reference.
         """.trimIndent()
 
         val top3 = """
