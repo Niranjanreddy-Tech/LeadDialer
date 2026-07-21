@@ -66,6 +66,11 @@ class IncomingCallReceiver : BroadcastReceiver() {
                 wasOffhook = true
                 prefs.edit().putBoolean("was_offhook", true).apply()
 
+                val callPhone = prefs.getString("call_phone", "") ?: ""
+                if (callPhone.isNotBlank()) {
+                    CallAudioRecorder.startRecording(context, callPhone)
+                }
+
                 // KEY DUAL-SIM FIX:
                 // If KEY_PENDING is true → this OFFHOOK is for OUR outgoing call,
                 // regardless of whether wasRinging was briefly set by the SIM picker.
@@ -91,6 +96,8 @@ class IncomingCallReceiver : BroadcastReceiver() {
             }
 
             TelephonyManager.CALL_STATE_IDLE -> {
+                CallAudioRecorder.stopRecording()
+
                 if (wasOffhook) {
                     val connected = prefs.getBoolean(CallManager.KEY_CONNECTED, false)
 

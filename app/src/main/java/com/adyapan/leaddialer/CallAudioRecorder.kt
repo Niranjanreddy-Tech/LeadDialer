@@ -30,34 +30,41 @@ object CallAudioRecorder {
             val outputFile = File(cacheDir, fileName)
             currentOutputFile = outputFile
 
-            val recorder = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
-                MediaRecorder(context)
-            } else {
-                @Suppress("DEPRECATION")
-                MediaRecorder()
+            val sources = listOf(
+                MediaRecorder.AudioSource.MIC,
+                MediaRecorder.AudioSource.VOICE_COMMUNICATION,
+                MediaRecorder.AudioSource.VOICE_RECOGNITION
+            )
+
+            var started = false
+            for (src in sources) {
+                try {
+                    val recorder = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+                        MediaRecorder(context)
+                    } else {
+                        @Suppress("DEPRECATION")
+                        MediaRecorder()
+                    }
+                    recorder.setAudioSource(src)
+                    recorder.setOutputFormat(MediaRecorder.OutputFormat.MPEG_4)
+                    recorder.setAudioEncoder(MediaRecorder.AudioEncoder.AAC)
+                    recorder.setAudioSamplingRate(44100)
+                    recorder.setAudioEncodingBitRate(96000)
+                    recorder.setOutputFile(outputFile.absolutePath)
+                    recorder.prepare()
+                    recorder.start()
+
+                    mediaRecorder = recorder
+                    isRecording = true
+                    started = true
+                    Log.d(TAG, "Recording started successfully with source $src: ${outputFile.absolutePath}")
+                    break
+                } catch (se: Exception) {
+                    Log.w(TAG, "Audio source $src failed: ${se.message}")
+                }
             }
 
-            // Try VOICE_CALL first, fallback to MIC
-            try {
-                recorder.setAudioSource(MediaRecorder.AudioSource.VOICE_CALL)
-            } catch (e: Exception) {
-                Log.w(TAG, "VOICE_CALL audio source failed, falling back to MIC: ${e.message}")
-                recorder.setAudioSource(MediaRecorder.AudioSource.MIC)
-            }
-
-            recorder.setOutputFormat(MediaRecorder.OutputFormat.MPEG_4)
-            recorder.setAudioEncoder(MediaRecorder.AudioEncoder.AAC)
-            recorder.setAudioSamplingRate(44100)
-            recorder.setAudioEncodingBitRate(96000)
-            recorder.setOutputFile(outputFile.absolutePath)
-
-            recorder.prepare()
-            recorder.start()
-
-            mediaRecorder = recorder
-            isRecording = true
-            Log.d(TAG, "Recording started: ${outputFile.absolutePath}")
-            outputFile
+            if (started) outputFile else null
         } catch (e: Exception) {
             Log.e(TAG, "Failed to start audio recording: ${e.message}")
             cleanup()

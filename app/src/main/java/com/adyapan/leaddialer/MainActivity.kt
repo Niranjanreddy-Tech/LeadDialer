@@ -105,6 +105,9 @@ class MainActivity : AppCompatActivity(),
         if (ContextCompat.checkSelfPermission(this, Manifest.permission.READ_CALL_LOG) != PackageManager.PERMISSION_GRANTED) {
             permsNeeded += Manifest.permission.READ_CALL_LOG
         }
+        if (ContextCompat.checkSelfPermission(this, Manifest.permission.RECORD_AUDIO) != PackageManager.PERMISSION_GRANTED) {
+            permsNeeded += Manifest.permission.RECORD_AUDIO
+        }
 
         if (permsNeeded.isNotEmpty()) {
             if (permsNeeded.contains(Manifest.permission.READ_CALL_LOG) || permsNeeded.contains(Manifest.permission.READ_PHONE_STATE)) {
