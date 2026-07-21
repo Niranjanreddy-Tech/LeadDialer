@@ -120,38 +120,7 @@ class CallHistoryFragment : Fragment() {
             startLiveGapTicker(records)
         }
 
-        // ── Export FAB ───────────────────────────────────────────────────
-        fabExport.setOnClickListener {
-            val records = callViewModel.allRecords.value ?: emptyList()
-
-            if (records.isEmpty()) {
-                Toast.makeText(requireContext(), "No call records to download", Toast.LENGTH_SHORT).show()
-                return@setOnClickListener
-            }
-
-            val options = arrayOf("Download Today's Calls", "Download Yesterday's Calls", "Download All Calls")
-
-            AlertDialog.Builder(requireContext())
-                .setTitle("Download Call History")
-                .setItems(options) { _, which ->
-                    val filtered = when (which) {
-                        0    -> records.filter { getDayHeader(it.calledAt) == "Today" }
-                        1    -> records.filter { getDayHeader(it.calledAt) == "Yesterday" }
-                        else -> records
-                    }
-                    lifecycleScope.launch {
-                        val statusMessage = withContext(Dispatchers.IO) {
-                            CallExcelWriter.export(requireContext(), filtered)
-                        }
-                        Toast.makeText(
-                            requireContext(),
-                            statusMessage,
-                            Toast.LENGTH_LONG
-                        ).show()
-                    }
-                }
-                .show()
-        }
+        fabExport.visibility = View.GONE
     }
 
     override fun onResume() {

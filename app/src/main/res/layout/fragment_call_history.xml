@@ -270,7 +270,8 @@
             android:layout_alignParentBottom="true"
             android:layout_margin="16dp"
             android:src="@android:drawable/stat_sys_download"
-            android:contentDescription="Download call records"/>
+            android:contentDescription="Download call records"
+            android:visibility="gone"/>
 
     </RelativeLayout>
 
