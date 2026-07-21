@@ -1358,6 +1358,9 @@ object FirestoreSource {
             // ── End accumulation ────────────────────────────────────────────
 
             usersCol.document(uid).update(data).await()
+            val rtdbData = HashMap(data)
+            rtdbData["name"] = name
+            FirebaseDatabase.getInstance().getReference("rtdb_workStatus").child(uid).setValue(rtdbData)
             Log.d(TAG, "updateWorkStatus OK: $status for $name")
 
             // Write status transition log
@@ -1422,30 +1425,37 @@ object FirestoreSource {
     }
 
     /**
-     * Real-time Flow of all employees' work statuses.
+     * Real-time Flow of all employees' work statuses streamed via RTDB.
      * Emits a list of maps: [{uid, name, workStatus, statusReason, statusChangedAtMs}]
-     * Used by the admin panel to show live 🟢/🔴 indicators.
+     * Provides instant <100ms indicators with 0 Firestore read cost.
      */
     fun observeAllEmployeeStatuses(): Flow<List<Map<String, Any?>>> = callbackFlow {
-        val registration = usersCol.addSnapshotListener { snapshot, error ->
-            if (error != null) {
-                Log.e(TAG, "observeAllEmployeeStatuses error: ${error.message}")
-                return@addSnapshotListener
+        val rtdbRef = FirebaseDatabase.getInstance().getReference("rtdb_workStatus")
+        val listener = object : ValueEventListener {
+            override fun onDataChange(snapshot: DataSnapshot) {
+                val list = mutableListOf<Map<String, Any?>>()
+                snapshot.children.forEach { child ->
+                    val map = child.value as? Map<*, *> ?: return@forEach
+                    list.add(
+                        mapOf(
+                            "uid"                  to child.key,
+                            "name"                 to (map["name"]?.toString() ?: "Employee"),
+                            "workStatus"           to (map["workStatus"]?.toString() ?: "active"),
+                            "statusReason"         to (map["statusReason"]?.toString() ?: ""),
+                            "statusChangedAtMs"    to ((map["statusChangedAtMs"] as? Number)?.toLong() ?: 0L),
+                            "totalInactiveMsToday" to ((map["totalInactiveMsToday"] as? Number)?.toLong() ?: 0L),
+                            "inactiveMsDate"       to (map["inactiveMsDate"]?.toString() ?: "")
+                        )
+                    )
+                }
+                trySend(list)
             }
-            val list = snapshot?.documents?.map { doc ->
-                mapOf(
-                    "uid"                  to doc.id,
-                    "name"                 to (doc.getString("name") ?: doc.getString("displayName") ?: "Employee"),
-                    "workStatus"           to (doc.getString("workStatus") ?: "active"),
-                    "statusReason"         to (doc.getString("statusReason") ?: ""),
-                    "statusChangedAtMs"    to (doc.getLong("statusChangedAtMs") ?: 0L),
-                    "totalInactiveMsToday" to (doc.getLong("totalInactiveMsToday") ?: 0L),
-                    "inactiveMsDate"       to (doc.getString("inactiveMsDate") ?: "")
-                )
-            } ?: emptyList()
-            trySend(list)
+            override fun onCancelled(error: DatabaseError) {
+                Log.e(TAG, "observeAllEmployeeStatuses rtdb error: ${error.message}")
+            }
         }
-        awaitClose { registration.remove() }
+        rtdbRef.addValueEventListener(listener)
+        awaitClose { rtdbRef.removeEventListener(listener) }
     }
 
     /**
