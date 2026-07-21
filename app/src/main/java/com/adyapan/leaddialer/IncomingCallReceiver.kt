@@ -295,58 +295,64 @@ class IncomingCallReceiver : BroadcastReceiver() {
         val timeFmt     = SimpleDateFormat("hh:mm a", Locale.getDefault())
         val calledAtStr = timeFmt.format(Date(calledAt))
 
-        Log.d(TAG, "Call ended: name=$name phone=$phone duration=${duration}s status=$autoStatus calledAt=$calledAtStr")
-
-        val record = CallRecord(
-            phone     = phone,
-            name      = name,
-            duration  = duration,
-            calledAt  = calledAt,
-            status    = autoStatus
-        )
-
+        val cleanPhone = phone.filter { it.isDigit() }
+        val cleanLast10 = cleanPhone.takeLast(10)
 
         CoroutineScope(Dispatchers.IO).launch {
             try {
-                val dao        = AppDatabase.getInstance(context).callRecordDao()
-                val cleanPhone = phone.filter { it.isDigit() }
+                val db = AppDatabase.getInstance(context)
+
+                // Resolve real lead name or phone number immediately (don't default to "Manual Dial")
+                val foundLead = CallManager.currentLead
+                    ?: db.leadDao().getAllOnce().firstOrNull { l ->
+                        l.phone.filter { it.isDigit() }.takeLast(10) == cleanLast10
+                    }
+
+                val resolvedName = when {
+                    foundLead != null && foundLead.name.isNotBlank() && foundLead.name != "Manual Dial" -> foundLead.name
+                    name.isNotBlank() && name != "Manual Dial" -> name
+                    else -> phone.ifBlank { "Manual Dial" }
+                }
+
+                Log.d(TAG, "Call ended: name=$resolvedName phone=$cleanPhone duration=${duration}s status=$autoStatus calledAt=$calledAtStr")
+
+                val record = CallRecord(
+                    phone     = cleanPhone,
+                    name      = resolvedName,
+                    duration  = duration,
+                    calledAt  = calledAt,
+                    status    = autoStatus
+                )
+
+                val dao = db.callRecordDao()
 
                 dao.updateDurationAndStatus(cleanPhone, calledAt, duration, autoStatus)
 
-
                 val existing = dao.getByPhoneAndTime(cleanPhone, calledAt)
                 if (existing == null) {
-                    dao.insert(record.copy(
-                        phone  = cleanPhone,
-                        status = autoStatus
-                    ))
-                    Log.d(TAG, "AUTO-LOG: fresh record INSERTED for $name ($cleanPhone) — no preliminary existed ✅")
+                    dao.insert(record)
+                    Log.d(TAG, "AUTO-LOG: fresh record INSERTED for $resolvedName ($cleanPhone) — no preliminary existed ✅")
 
-
-                    CallDurationHealWorker.schedule(context, cleanPhone, name, calledAt)
+                    CallDurationHealWorker.schedule(context, cleanPhone, resolvedName, calledAt)
                 } else {
-                    Log.d(TAG, "AUTO-LOG: existing record UPDATED duration=${duration}s status=$autoStatus for $name ✅")
+                    Log.d(TAG, "AUTO-LOG: existing record UPDATED duration=${duration}s status=$autoStatus for $resolvedName ✅")
                 }
 
                 try {
-                    FirestoreSource.saveCallRecord(record.copy(
-                        phone  = cleanPhone,
-                        status = autoStatus
-                    ))
+                    FirestoreSource.saveCallRecord(record)
                 } catch (fe: Exception) {
                     Log.w(TAG, "AUTO-LOG: Firestore push failed (offline queue will retry): ${fe.message}")
                 }
 
+                if (duration > 0L) {
+                    CallPopupNotifier.show(context, record, calledAtStr)
+                    Log.d(TAG, "Popup fired for ${record.name} | ${record.duration}s ✅")
+                } else {
+                    Log.d(TAG, "Unanswered call — silently logged as Not Connected, no popup ✅")
+                }
+
             } catch (e: Exception) {
                 Log.e(TAG, "AUTO-LOG: DB save failed: ${e.message}")
-            }
-
-
-            if (duration > 0L) {
-                CallPopupNotifier.show(context, record, calledAtStr)
-                Log.d(TAG, "Popup fired for ${record.name} | ${record.duration}s ✅")
-            } else {
-                Log.d(TAG, "Unanswered call — silently logged as Not Connected, no popup ✅")
             }
         }
     }

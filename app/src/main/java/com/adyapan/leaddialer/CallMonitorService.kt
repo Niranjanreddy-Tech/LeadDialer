@@ -250,7 +250,20 @@ class CallMonitorService : Service() {
 
                 if (cleanLeadPhone.isBlank() || !cleanCallLogNum.endsWith(cleanLeadPhone)) return
 
-                val lead = CallManager.currentLead ?: Lead(name = savedName, phone = savedPhone)
+                val db = AppDatabase.getInstance(applicationContext)
+                val foundLead = CallManager.currentLead
+                    ?: db.leadDao().getAllOnce().firstOrNull { l ->
+                        l.phone.filter { it.isDigit() }.takeLast(10) == cleanLeadPhone
+                    }
+
+                val resolvedPhone = savedPhone.ifBlank { number }
+                val resolvedName  = when {
+                    foundLead != null && foundLead.name.isNotBlank() && foundLead.name != "Manual Dial" -> foundLead.name
+                    savedName.isNotBlank() && savedName != "Manual Dial" -> savedName
+                    else -> resolvedPhone
+                }
+
+                val lead = foundLead ?: Lead(name = resolvedName, phone = resolvedPhone)
 
                 // Atomic duplicate guard
                 synchronized(this@CallMonitorService) {
@@ -262,8 +275,8 @@ class CallMonitorService : Service() {
                 callEndedAt = 0L
 
                 val record = CallRecord(
-                    phone    = lead.phone,
-                    name     = lead.name,
+                    phone    = resolvedPhone,
+                    name     = resolvedName,
                     duration = finalDuration,
                     calledAt = timestamp,
                     status   = "Pending"
