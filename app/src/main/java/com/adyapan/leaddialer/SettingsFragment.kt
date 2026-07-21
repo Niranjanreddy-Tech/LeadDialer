@@ -38,7 +38,6 @@ class SettingsFragment : Fragment() {
 
         val btnSync          = view.findViewById<Button>(R.id.btnSyncSheets)
         val btnForceFullSync = view.findViewById<Button>(R.id.btnForceFullSync)
-        val btnClearLeads    = view.findViewById<Button>(R.id.btnClearAllLeads)
         val btnLogout        = view.findViewById<Button>(R.id.btnLogout)
         val tvTotalLeads     = view.findViewById<TextView>(R.id.tvSettingsTotalLeads)
         val tvSyncStatus     = view.findViewById<TextView>(R.id.tvSyncStatus)
@@ -51,24 +50,7 @@ class SettingsFragment : Fragment() {
             // Activity recreates automatically when theme changes
         }
 
-        val etGeminiApiKey   = view.findViewById<android.widget.EditText>(R.id.etGeminiApiKey)
-        val btnSaveGeminiKey = view.findViewById<Button>(R.id.btnSaveGeminiKey)
 
-        if (etGeminiApiKey != null && btnSaveGeminiKey != null) {
-            val currentKey = GeminiCallSummarizer.getApiKey(requireContext())
-            if (currentKey.isNotBlank()) {
-                etGeminiApiKey.setText(currentKey)
-            }
-            btnSaveGeminiKey.setOnClickListener {
-                val inputKey = etGeminiApiKey.text.toString().trim()
-                if (inputKey.isBlank()) {
-                    etGeminiApiKey.error = "Please enter valid API key"
-                } else {
-                    GeminiCallSummarizer.setApiKey(requireContext(), inputKey)
-                    Toast.makeText(requireContext(), "✅ Gemini AI API Key saved!", Toast.LENGTH_SHORT).show()
-                }
-            }
-        }
 
         viewModel.totalLeads.observe(viewLifecycleOwner) { count ->
             tvTotalLeads.text = "Total Leads in Database: $count"
@@ -157,18 +139,7 @@ class SettingsFragment : Fragment() {
                 .show()
         }
 
-        btnClearLeads.setOnClickListener {
-            AlertDialog.Builder(requireContext())
-                .setTitle("Clear All Leads")
-                .setMessage("This will permanently delete ALL leads. Are you sure?")
-                .setPositiveButton("Yes, Delete All") { _, _ ->
-                    viewModel.deleteAll()
-                    tvSyncStatus.visibility = View.GONE
-                    Toast.makeText(requireContext(), "All leads deleted", Toast.LENGTH_SHORT).show()
-                }
-                .setNegativeButton("Cancel", null)
-                .show()
-        }
+
 
         // ── Logout ─────────────────────────────────────────────────────────────
         btnLogout.setOnClickListener {
