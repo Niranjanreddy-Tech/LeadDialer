@@ -83,7 +83,12 @@ object GeminiCallSummarizer {
             apiKey = getApiKey(context)
         }
 
-        val urlString = "https://generativelanguage.googleapis.com/v1beta/models/gemini-1.5-flash:generateContent?key=$apiKey"
+        val isOAuthToken = apiKey.startsWith("AQ.") || apiKey.startsWith("ya29.")
+        val urlString = if (isOAuthToken) {
+            "https://generativelanguage.googleapis.com/v1beta/models/gemini-1.5-flash:generateContent"
+        } else {
+            "https://generativelanguage.googleapis.com/v1beta/models/gemini-1.5-flash:generateContent?key=$apiKey"
+        }
 
         val promptText = """
             You are an expert CRM Call Analyzer for Adyapan Lead Dialer.
@@ -135,6 +140,9 @@ object GeminiCallSummarizer {
             val conn = (url.openConnection() as HttpURLConnection).apply {
                 requestMethod = "POST"
                 setRequestProperty("Content-Type", "application/json; charset=utf-8")
+                if (isOAuthToken) {
+                    setRequestProperty("Authorization", "Bearer $apiKey")
+                }
                 doOutput = true
                 connectTimeout = 30000
                 readTimeout = 60000
