@@ -18,7 +18,7 @@ interface CallRecordDao {
     @Query("SELECT * FROM call_records WHERE phone = :phone ORDER BY calledAt DESC LIMIT 1")
     suspend fun getLatestByPhone(phone: String): CallRecord?
 
-    @Query("SELECT * FROM call_records WHERE phone = :phone AND calledAt >= :calledAtFrom AND calledAt <= :calledAtTo ORDER BY calledAt DESC LIMIT 1")
+    @Query("SELECT * FROM call_records WHERE (phone = :phone OR SUBSTR(phone, -10) = SUBSTR(:phone, -10)) AND calledAt >= :calledAtFrom AND calledAt <= :calledAtTo ORDER BY calledAt DESC LIMIT 1")
     suspend fun getByPhoneAndTime(phone: String, calledAtFrom: Long, calledAtTo: Long): CallRecord?
 
     @Query("SELECT COUNT(*) FROM call_records WHERE status = 'Connected'")
@@ -40,11 +40,11 @@ interface CallRecordDao {
     /** Updates duration + status for an existing auto-logged record.
      *  Uses a ±30s time window instead of exact calledAt match —
      *  prevents duplicate records when timestamps have millisecond drift. */
-    @Query("UPDATE call_records SET duration = :duration, status = :status WHERE phone = :phone AND calledAt >= :calledAtFrom AND calledAt <= :calledAtTo")
+    @Query("UPDATE call_records SET duration = :duration, status = :status WHERE (phone = :phone OR SUBSTR(phone, -10) = SUBSTR(:phone, -10)) AND calledAt >= :calledAtFrom AND calledAt <= :calledAtTo")
     suspend fun updateDurationAndStatus(phone: String, calledAtFrom: Long, calledAtTo: Long, duration: Long, status: String)
 
     /** Deletes a record by phone + time window (used to remove false-trigger auto-log). */
-    @Query("DELETE FROM call_records WHERE phone = :phone AND calledAt >= :calledAtFrom AND calledAt <= :calledAtTo")
+    @Query("DELETE FROM call_records WHERE (phone = :phone OR SUBSTR(phone, -10) = SUBSTR(:phone, -10)) AND calledAt >= :calledAtFrom AND calledAt <= :calledAtTo")
     suspend fun deleteByPhoneAndTime(phone: String, calledAtFrom: Long, calledAtTo: Long)
 
     /** Auto-cleanup: delete records older than [cutoffMs] to free local storage. */

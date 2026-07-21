@@ -95,8 +95,8 @@ class CallHistoryFragment : Fragment() {
         }
 
         // ── Observe all records → build grouped list with gaps ───────────
-        callViewModel.allRecords.observe(viewLifecycleOwner) { records ->
-
+        callViewModel.allRecords.observe(viewLifecycleOwner) { rawRecords ->
+            val records = deduplicateRecords(rawRecords)
             val sorted = records.sortedByDescending { it.calledAt }
 
             // Build the display list (header + calls + gap items)
@@ -105,7 +105,7 @@ class CallHistoryFragment : Fragment() {
 
             tvEmpty.visibility = if (sorted.isEmpty()) View.VISIBLE else View.GONE
 
-            // Update summary card using records
+            // Update summary card using deduplicated records
             updateSummaryCard(records)
         }
 
@@ -126,6 +126,32 @@ class CallHistoryFragment : Fragment() {
     override fun onResume() {
         super.onResume()
         callViewModel.syncCallRecordsFromFirebase()
+    }
+
+    private fun deduplicateRecords(records: List<CallRecord>): List<CallRecord> {
+        val map = mutableMapOf<String, CallRecord>()
+        for (record in records.sortedBy { it.calledAt }) {
+            val cleanPhone = record.phone.filter { it.isDigit() }.takeLast(10)
+            val phoneKey = if (cleanPhone.isBlank()) record.phone else cleanPhone
+            val timeBucket = (record.calledAt / 300_000L) * 300_000L
+            val key = "${phoneKey}_$timeBucket"
+
+            val existing = map[key]
+            if (existing == null) {
+                map[key] = record
+            } else {
+                val useNew = when {
+                    record.duration > existing.duration -> true
+                    record.status != "Dialed" && record.status != "Pending" && (existing.status == "Dialed" || existing.status == "Pending") -> true
+                    record.name.isNotBlank() && record.name != "Manual Dial" && (existing.name.isBlank() || existing.name == "Manual Dial") -> true
+                    else -> false
+                }
+                if (useNew) {
+                    map[key] = record
+                }
+            }
+        }
+        return map.values.toList()
     }
 
     // ── Build display list: headers + calls + gap separators ─────────────
