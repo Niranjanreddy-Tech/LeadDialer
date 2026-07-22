@@ -519,9 +519,14 @@ fun deduplicateCalendarRecords(records: List<CallRecord>): List<CallRecord> {
             map[key] = record
         } else {
             val useNew = when {
+                // Higher duration always wins — never downgrade a real call to 0s
                 record.duration > existing.duration                                                 -> true
+                // If existing already has real talk time, do NOT replace with 0s record
+                existing.duration > 0L && record.duration == 0L                                    -> false
+                // Only replace Dialed/Pending with a real outcome status (durations are equal)
                 record.status != "Dialed" && record.status != "Pending" &&
                         (existing.status == "Dialed" || existing.status == "Pending")              -> true
+                // Better name wins (only when everything else is equal)
                 record.name.isNotBlank() && record.name != "Manual Dial" &&
                         (existing.name.isBlank() || existing.name == "Manual Dial")               -> true
                 else                                                                               -> false
@@ -530,4 +535,5 @@ fun deduplicateCalendarRecords(records: List<CallRecord>): List<CallRecord> {
         }
     }
     return map.values.toList()
-}
+}
+
