@@ -122,9 +122,16 @@ class IncomingCallReceiver : BroadcastReceiver() {
                             launchCallPopup(context, prefs, actualEnd)
                         }
 
-                        // Step 2: After 3s, silently re-read CallLog and correct DB
+                        // Step 2a: After 3s — first attempt (OS usually writes CallLog within 1-3s)
                         CoroutineScope(Dispatchers.IO).launch {
                             kotlinx.coroutines.delay(3000L)
+                            silentlyFixDurationFromCallLog(context, prefs, actualEnd)
+                        }
+
+                        // Step 2b: After 10s — guaranteed fallback attempt
+                        // Even if user dismissed popup or 3s attempt got 0, OS always writes by 10s
+                        CoroutineScope(Dispatchers.IO).launch {
+                            kotlinx.coroutines.delay(10_000L)
                             silentlyFixDurationFromCallLog(context, prefs, actualEnd)
                         }
 
@@ -398,6 +405,7 @@ class IncomingCallReceiver : BroadcastReceiver() {
         if (phone.isBlank() || startTime == 0L) return
 
         val realDuration = getCallLogDuration(context, phone, startTime, actualEnd) ?: return
+        // Only proceed if we got a real duration from CallLog
         if (realDuration <= 0L) return
 
         val cleanPhone = phone.filter { it.isDigit() }
@@ -409,18 +417,24 @@ class IncomingCallReceiver : BroadcastReceiver() {
                 val existing = dao.getByPhoneAndTime(cleanPhone, startTime)
 
                 if (existing != null && existing.duration < realDuration) {
-                    dao.updateDurationAndStatus(cleanPhone, startTime, realDuration, existing.status)
-                    Log.d(TAG, "Silent fix: ${existing.duration}s → ${realDuration}s for $phone ✅")
+                    // Update: real duration is more than what we have (includes 0→real fix)
+                    val newStatus = when {
+                        existing.status == "Not Connected" || existing.status == "Pending"
+                            || existing.status == "Dialed" -> "Pending" // was unanswered, now answered
+                        else -> existing.status // keep user-selected status (Connected, Interested, etc.)
+                    }
+                    dao.updateDurationAndStatus(cleanPhone, startTime, realDuration, newStatus)
+                    Log.d(TAG, "Silent fix: ${existing.duration}s → ${realDuration}s status=$newStatus for $phone ✅")
 
                     try {
                         FirestoreSource.saveCallRecord(
                             CallRecord(phone = phone, name = name,
                                 duration = realDuration, calledAt = startTime,
-                                status   = existing.status)
+                                status   = newStatus)
                         )
                     } catch (_: Exception) {}
                 } else if (existing == null) {
-                    // No record exists yet for this call, insert it now
+                    // No record at all — insert fresh with real duration
                     Log.d(TAG, "Silent fix: no existing record, inserting ${realDuration}s for $phone ✅")
                     dao.insert(CallRecord(phone = cleanPhone, name = name,
                         duration = realDuration, calledAt = startTime, status = "Pending"))
@@ -431,6 +445,8 @@ class IncomingCallReceiver : BroadcastReceiver() {
                                 status   = "Pending")
                         )
                     } catch (_: Exception) {}
+                } else {
+                    Log.d(TAG, "Silent fix: existing ${existing.duration}s >= callLog ${realDuration}s — no update needed")
                 }
             } catch (e: Exception) {
                 Log.w(TAG, "silentlyFixDuration error: ${e.message}")
