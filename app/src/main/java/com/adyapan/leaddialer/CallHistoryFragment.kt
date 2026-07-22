@@ -107,18 +107,13 @@ class CallHistoryFragment : Fragment() {
 
             // Update summary card using deduplicated records
             updateSummaryCard(records)
+
+            // Live gap-time ticker uses DEDUPED records (so count/gap matches what's shown)
+            startLiveGapTicker(records)
         }
 
         // ── Start 8 PM countdown ─────────────────────────────────────────
         startCountdown()
-
-        // ── Live gap-time ticker (updates every minute) ───────────────────
-        startLiveGapTicker(callViewModel.allRecords.value ?: emptyList())
-
-        // Re-start ticker whenever records change (new call saved)
-        callViewModel.allRecords.observe(viewLifecycleOwner) { records ->
-            startLiveGapTicker(records)
-        }
 
         fabExport.visibility = View.GONE
     }

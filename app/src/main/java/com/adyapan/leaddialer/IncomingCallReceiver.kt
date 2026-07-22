@@ -104,20 +104,25 @@ class IncomingCallReceiver : BroadcastReceiver() {
                     if (connected) {
                         // Our outgoing call ended — write actual end time
                         val actualEnd = System.currentTimeMillis()
+                        val savedPhone     = prefs.getString("call_phone", "") ?: ""
+                        val savedStartTime = prefs.getLong("call_start_time", 0L)
+                        val savedName      = prefs.getString("call_name", "") ?: ""
                         prefs.edit()
                             .putLong(CallManager.KEY_ACTUAL_END, actualEnd)
                             .putBoolean(CallManager.KEY_CONNECTED, false)
+                            // Preserve phone/startTime for silentlyFix after IDLE clears them
+                            .putString("last_call_phone", savedPhone)
+                            .putLong("last_call_start", savedStartTime)
+                            .putString("last_call_name", savedName)
                             .apply()
                         Log.d(TAG, "Outgoing call ended → KEY_ACTUAL_END written, launching popup")
 
-                        // Step 1: Show popup IMMEDIATELY (no delay) — like before
+                        // Step 1: Show popup IMMEDIATELY (no delay)
                         CoroutineScope(Dispatchers.IO).launch {
                             launchCallPopup(context, prefs, actualEnd)
                         }
 
                         // Step 2: After 3s, silently re-read CallLog and correct DB
-                        // OS takes 1-3s to write final DURATION — this catches it without
-                        // delaying the popup. User sees popup fast + history is accurate.
                         CoroutineScope(Dispatchers.IO).launch {
                             kotlinx.coroutines.delay(3000L)
                             silentlyFixDurationFromCallLog(context, prefs, actualEnd)
@@ -383,8 +388,13 @@ class IncomingCallReceiver : BroadcastReceiver() {
         prefs:     android.content.SharedPreferences,
         actualEnd: Long
     ) {
-        val phone     = prefs.getString("call_phone", "") ?: return
-        val startTime = prefs.getLong("call_start_time", 0L)
+        // Use preserved keys — regular call_phone is cleared by IDLE state handler
+        val phone     = prefs.getString("last_call_phone", null)
+                     ?: prefs.getString("call_phone", "") ?: ""
+        val startTime = prefs.getLong("last_call_start", 0L)
+                     .takeIf { it > 0L } ?: prefs.getLong("call_start_time", 0L)
+        val name      = prefs.getString("last_call_name", null)
+                     ?: prefs.getString("call_name", "") ?: ""
         if (phone.isBlank() || startTime == 0L) return
 
         val realDuration = getCallLogDuration(context, phone, startTime, actualEnd) ?: return
@@ -403,11 +413,22 @@ class IncomingCallReceiver : BroadcastReceiver() {
                     Log.d(TAG, "Silent fix: ${existing.duration}s → ${realDuration}s for $phone ✅")
 
                     try {
-                        val name = prefs.getString("call_name", "") ?: ""
                         FirestoreSource.saveCallRecord(
                             CallRecord(phone = phone, name = name,
                                 duration = realDuration, calledAt = startTime,
                                 status   = existing.status)
+                        )
+                    } catch (_: Exception) {}
+                } else if (existing == null) {
+                    // No record exists yet for this call, insert it now
+                    Log.d(TAG, "Silent fix: no existing record, inserting ${realDuration}s for $phone ✅")
+                    dao.insert(CallRecord(phone = cleanPhone, name = name,
+                        duration = realDuration, calledAt = startTime, status = "Pending"))
+                    try {
+                        FirestoreSource.saveCallRecord(
+                            CallRecord(phone = phone, name = name,
+                                duration = realDuration, calledAt = startTime,
+                                status   = "Pending")
                         )
                     } catch (_: Exception) {}
                 }
