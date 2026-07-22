@@ -101,10 +101,11 @@ fun CalendarComposeScreen(
     val todayRec = records.find { it.date == todayStr }
     val todayCallsCount = remember(callRecords) {
         val today = dateFormat.format(Date())
-        callRecords.count { r ->
+        val dedupedToday = deduplicateCalendarRecords(callRecords.filter { r ->
             val cal = Calendar.getInstance().apply { timeInMillis = r.calledAt }
             dateFormat.format(cal.time) == today
-        }
+        })
+        dedupedToday.size
     }
 
     val punchInText = if (todayRec != null) "Today's Punch-In: ${todayRec.punchInTime}" else "No Punch-In Today"
@@ -368,11 +369,14 @@ fun CalendarComposeScreen(
 
                 // Call History List for Selected Date
                 val selCal = Calendar.getInstance().apply { time = selectedDay.time }
-                val dayCalls = callRecords.filter { r ->
+                val rawDayCalls = callRecords.filter { r ->
                     val rCal = Calendar.getInstance().apply { timeInMillis = r.calledAt }
                     rCal.get(Calendar.YEAR) == selCal.get(Calendar.YEAR) &&
                             rCal.get(Calendar.DAY_OF_YEAR) == selCal.get(Calendar.DAY_OF_YEAR)
-                }.sortedByDescending { it.calledAt }
+                }
+                // Apply same 5-minute bucket deduplication as CallHistoryFragment
+                val dayCalls = deduplicateCalendarRecords(rawDayCalls)
+                    .sortedByDescending { it.calledAt }
 
                 Spacer(modifier = Modifier.height(8.dp))
                 Text(
@@ -496,3 +500,34 @@ fun InfoRow(iconText: String, title: String, subtitle: String, tintColor: Color)
         }
     }
 }
+
+/**
+ * Deduplicates call records using the same 5-minute bucket + last-10-digit phone key logic
+ * as CallHistoryFragment. For duplicate records within a bucket, the one with the highest
+ * duration (or best status) is kept — so count & list always match Call History screen.
+ */
+fun deduplicateCalendarRecords(records: List<CallRecord>): List<CallRecord> {
+    val map = mutableMapOf<String, CallRecord>()
+    for (record in records.sortedBy { it.calledAt }) {
+        val cleanPhone = record.phone.filter { it.isDigit() }.takeLast(10)
+        val phoneKey   = if (cleanPhone.isBlank()) record.phone else cleanPhone
+        val timeBucket = (record.calledAt / 300_000L) * 300_000L
+        val key        = "${phoneKey}_$timeBucket"
+
+        val existing = map[key]
+        if (existing == null) {
+            map[key] = record
+        } else {
+            val useNew = when {
+                record.duration > existing.duration                                                 -> true
+                record.status != "Dialed" && record.status != "Pending" &&
+                        (existing.status == "Dialed" || existing.status == "Pending")              -> true
+                record.name.isNotBlank() && record.name != "Manual Dial" &&
+                        (existing.name.isBlank() || existing.name == "Manual Dial")               -> true
+                else                                                                               -> false
+            }
+            if (useNew) map[key] = record
+        }
+    }
+    return map.values.toList()
+}
