@@ -37,9 +37,18 @@ object GeminiCallSummarizer {
             .apply()
     }
 
-    private suspend fun fetchRemoteApiKey(context: Context?): String = withContext(Dispatchers.IO) {
+    /** Clear cached key — called when API returns 401/403 (expired token) */
+    private fun clearCachedKey(context: Context?) {
+        context?.getSharedPreferences("app_prefs", Context.MODE_PRIVATE)
+            ?.edit()?.remove("gemini_api_key")?.apply()
+        Log.w(TAG, "Cached API key cleared due to auth error")
+    }
+
+    private suspend fun fetchRemoteApiKey(context: Context?, forceRefresh: Boolean = false): String = withContext(Dispatchers.IO) {
         val cached = getApiKey(context)
-        if (cached.isNotBlank()) return@withContext cached
+        // OAuth tokens (AQ. / ya29.) expire in ~1h — never cache them, always fetch fresh
+        val isOAuth = cached.startsWith("AQ.") || cached.startsWith("ya29.")
+        if (cached.isNotBlank() && !isOAuth && !forceRefresh) return@withContext cached
 
         return@withContext runCatching {
             val db = com.google.firebase.database.FirebaseDatabase.getInstance()
@@ -60,9 +69,12 @@ object GeminiCallSummarizer {
                 remoteKey = snap.value?.toString()?.trim() ?: ""
             }
 
-            if (remoteKey.isNotBlank() && context != null) {
+            // Only cache non-OAuth keys (OAuth tokens expire quickly)
+            val newIsOAuth = remoteKey.startsWith("AQ.") || remoteKey.startsWith("ya29.")
+            if (remoteKey.isNotBlank() && !newIsOAuth && context != null) {
                 setApiKey(context, remoteKey)
             }
+            Log.d(TAG, "Remote API key fetched: ${if (remoteKey.isNotBlank()) "found (${remoteKey.take(8)}...)" else "NOT FOUND in Firebase"}")
             remoteKey
         }.getOrDefault("")
     }
@@ -78,14 +90,11 @@ object GeminiCallSummarizer {
         customApiKey: String? = null,
         context: Context? = null
     ): SummarizerResult = withContext(Dispatchers.IO) {
-        var apiKey = customApiKey?.ifBlank { fetchRemoteApiKey(context) } ?: fetchRemoteApiKey(context)
+        // Fetch API key — always skip cache for OAuth tokens
+        var apiKey = customApiKey?.ifBlank { null } ?: fetchRemoteApiKey(context)
         if (apiKey.isBlank()) {
-            apiKey = getApiKey(context)
-        }
-        if (apiKey.isBlank()) {
-            apiKey = runCatching {
-                String(Base64.decode("QVEuQWI4Uk42SmkzOUpaUnNoSHZTXzFxWEQ3RzJDbDhrdVZZX0tGeDBQZ3V0eUswejFwV1E=", Base64.DEFAULT)).trim()
-            }.getOrDefault("")
+            Log.w(TAG, "No Gemini API key found in Firebase RTDB. Add key at: rtdb_config/gemini_api_key")
+            return@withContext fallbackSummary(record, 0, "No API key configured")
         }
 
         val isOAuthToken = apiKey.startsWith("AQ.") || apiKey.startsWith("ya29.")
@@ -165,6 +174,17 @@ object GeminiCallSummarizer {
                 conn.errorStream?.bufferedReader()?.use { it.readText() } ?: ""
             }
 
+            // 401/403 = invalid/expired key → clear cache and log clearly
+            if (responseCode == 401 || responseCode == 403) {
+                clearCachedKey(context)
+                Log.e(TAG, "Gemini API key invalid/expired (HTTP $responseCode). " +
+                    "Add a valid API key at Firebase RTDB: rtdb_config/gemini_api_key\n" +
+                    "Get free key at: https://aistudio.google.com/app/apikey\n" +
+                    "Error: $respString")
+                return@withContext fallbackSummary(record, responseCode,
+                    "API key invalid. Add valid key at Firebase: rtdb_config/gemini_api_key")
+            }
+
             if (responseCode != HttpURLConnection.HTTP_OK || respString.isBlank()) {
                 Log.w(TAG, "Gemini API returned code $responseCode: $respString")
                 return@withContext fallbackSummary(record, responseCode, respString)
@@ -188,6 +208,7 @@ object GeminiCallSummarizer {
             fallbackSummary(record, 500, e.message ?: "Network error")
         }
     }
+
 
     private fun parseGeminiText(text: String): SummarizerResult {
         var fullDetails = ""
