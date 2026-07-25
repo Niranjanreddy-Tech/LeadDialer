@@ -80,24 +80,22 @@ class LeadsFragment : Fragment() {
 
         // Bind filter tabs for a premium, highly responsive UI/UX
         val tabAll         = view.findViewById<TextView>(R.id.tabAll)
-        val tabConnected   = view.findViewById<TextView>(R.id.tabConnected)
         val tabPending     = view.findViewById<TextView>(R.id.tabPending)
-        val tabInterested  = view.findViewById<TextView>(R.id.tabInterested)
+        val tabConnected   = view.findViewById<TextView>(R.id.tabConnected)
         val tabBusy        = view.findViewById<TextView>(R.id.tabBusy)
-        val tabSales       = view.findViewById<TextView>(R.id.tabSales)
 
-        val tabs = listOf(tabAll, tabConnected, tabPending, tabInterested, tabBusy, tabSales)
-        val statuses = listOf("All", "Connected", "Pending", "Interested", "Busy", "Sales")
+        val tabs = listOf(tabAll, tabPending, tabConnected, tabBusy)
+        val statuses = listOf("All", "Pending", "Connected", "Busy")
 
         fun selectTab(selectedIdx: Int) {
             tabs.forEachIndexed { idx, tab ->
                 if (tab != null) {
                     if (idx == selectedIdx) {
-                        tab.setBackgroundResource(R.drawable.bg_tab_active_orange)
-                        tab.setTextColor(0xFF1C1C1E.toInt())
+                        tab.setBackgroundResource(R.drawable.bg_tab_active_purple)
+                        tab.setTextColor(android.graphics.Color.WHITE)
                     } else {
-                        tab.setBackgroundResource(R.drawable.bg_tab_inactive)
-                        tab.setTextColor(0xFF6C6C70.toInt())
+                        tab.setBackgroundResource(R.drawable.bg_tab_inactive_white)
+                        tab.setTextColor(0xFF1C1C1E.toInt())
                     }
                 }
             }

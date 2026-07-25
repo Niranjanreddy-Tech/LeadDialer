@@ -16,12 +16,13 @@
         android:layout_height="wrap_content"
         android:orientation="horizontal">
 
-        <!-- Left Status Color Strip -->
+        <!-- Left Status Color Strip (hidden to match Flutter) -->
         <View
             android:id="@+id/viewStatusStrip"
-            android:layout_width="4dp"
+            android:layout_width="0dp"
             android:layout_height="match_parent"
-            android:background="#FF6A00" />
+            android:visibility="gone"
+            android:background="#00000000" />
 
         <!-- Main Content -->
         <LinearLayout

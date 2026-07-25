@@ -99,20 +99,7 @@ class LeadAdapter(
             ?.uppercaseChar()
             ?.toString()
             ?: "?"
-
-        // Premium dynamic pastel colors for avatar based on name hash
-        val colors = listOf(
-            0xFF3B82F6.toInt(), // Blue
-            0xFF10B981.toInt(), // Emerald
-            0xFF8B5CF6.toInt(), // Violet
-            0xFFF59E0B.toInt(), // Amber
-            0xFFEC4899.toInt(), // Pink
-            0xFFEF4444.toInt(), // Red
-            0xFF06B6D4.toInt()  // Cyan
-        )
-        val hash = lead.name.hashCode()
-        val avatarBgColor = colors[kotlin.math.abs(hash) % colors.size]
-        holder.tvAvatar.background?.setTint(avatarBgColor)
+        holder.tvAvatar.setTextColor(Color.parseColor("#5856D6"))
 
         // College name — show only if available
         if (lead.collegeName.isNotBlank()) {

@@ -70,27 +70,13 @@
                 <TextView
                     android:id="@+id/tabAll"
                     android:layout_width="wrap_content"
-                    android:layout_height="34dp"
-                    android:text="All"
+                    android:layout_height="38dp"
+                    android:text="📋 All Leads"
                     android:gravity="center"
                     android:textSize="13sp"
                     android:textStyle="bold"
                     android:textColor="#FFFFFF"
-                    android:background="@drawable/bg_tab_active_orange"
-                    android:paddingStart="18dp"
-                    android:paddingEnd="18dp"
-                    android:layout_marginEnd="8dp"/>
-
-                <!-- Connected -->
-                <TextView
-                    android:id="@+id/tabConnected"
-                    android:layout_width="wrap_content"
-                    android:layout_height="34dp"
-                    android:text="Connected"
-                    android:gravity="center"
-                    android:textSize="13sp"
-                    android:textColor="#374151"
-                    android:background="@drawable/bg_tab_inactive"
+                    android:background="@drawable/bg_tab_active_purple"
                     android:paddingStart="16dp"
                     android:paddingEnd="16dp"
                     android:layout_marginEnd="8dp"/>
@@ -99,26 +85,26 @@
                 <TextView
                     android:id="@+id/tabPending"
                     android:layout_width="wrap_content"
-                    android:layout_height="34dp"
-                    android:text="Pending"
+                    android:layout_height="38dp"
+                    android:text="⏳ Pending"
                     android:gravity="center"
                     android:textSize="13sp"
-                    android:textColor="#374151"
-                    android:background="@drawable/bg_tab_inactive"
+                    android:textColor="#1C1C1E"
+                    android:background="@drawable/bg_tab_inactive_white"
                     android:paddingStart="16dp"
                     android:paddingEnd="16dp"
                     android:layout_marginEnd="8dp"/>
 
-                <!-- Interested -->
+                <!-- Connected -->
                 <TextView
-                    android:id="@+id/tabInterested"
+                    android:id="@+id/tabConnected"
                     android:layout_width="wrap_content"
-                    android:layout_height="34dp"
-                    android:text="Hot"
+                    android:layout_height="38dp"
+                    android:text="📞 Connected"
                     android:gravity="center"
                     android:textSize="13sp"
-                    android:textColor="#374151"
-                    android:background="@drawable/bg_tab_inactive"
+                    android:textColor="#1C1C1E"
+                    android:background="@drawable/bg_tab_inactive_white"
                     android:paddingStart="16dp"
                     android:paddingEnd="16dp"
                     android:layout_marginEnd="8dp"/>
@@ -127,26 +113,12 @@
                 <TextView
                     android:id="@+id/tabBusy"
                     android:layout_width="wrap_content"
-                    android:layout_height="34dp"
-                    android:text="Busy"
+                    android:layout_height="38dp"
+                    android:text="📵 Busy"
                     android:gravity="center"
                     android:textSize="13sp"
-                    android:textColor="#374151"
-                    android:background="@drawable/bg_tab_inactive"
-                    android:paddingStart="16dp"
-                    android:paddingEnd="16dp"
-                    android:layout_marginEnd="8dp"/>
-
-                <!-- Sales Done -->
-                <TextView
-                    android:id="@+id/tabSales"
-                    android:layout_width="wrap_content"
-                    android:layout_height="34dp"
-                    android:text="Sales"
-                    android:gravity="center"
-                    android:textSize="13sp"
-                    android:textColor="#374151"
-                    android:background="@drawable/bg_tab_inactive"
+                    android:textColor="#1C1C1E"
+                    android:background="@drawable/bg_tab_inactive_white"
                     android:paddingStart="16dp"
                     android:paddingEnd="16dp"/>
 
