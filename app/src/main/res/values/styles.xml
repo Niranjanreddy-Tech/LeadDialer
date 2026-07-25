@@ -5,7 +5,7 @@
         <item name="android:textColor">#1A1A1A</item>
         <item name="android:textSize">18sp</item>
         <item name="android:textStyle">bold</item>
-        <item name="android:fontFamily">@font/nunito_extrabold</item>
+        <item name="android:fontFamily">@font/poppins</item>
     </style>
 
     <style name="AdminTabTextStyle" parent="TextAppearance.Design.Tab">
@@ -18,13 +18,13 @@
     <style name="AdminNavTextActive">
         <item name="android:textSize">13sp</item>
         <item name="android:textStyle">bold</item>
-        <item name="android:fontFamily">@font/nunito_extrabold</item>
+        <item name="android:fontFamily">@font/poppins</item>
     </style>
 
     <style name="AdminNavTextInactive">
         <item name="android:textSize">12sp</item>
         <item name="android:textStyle">normal</item>
-        <item name="android:fontFamily">@font/nunito_semibold</item>
+        <item name="android:fontFamily">@font/poppins</item>
     </style>
 
     <style name="PremiumDialButton">

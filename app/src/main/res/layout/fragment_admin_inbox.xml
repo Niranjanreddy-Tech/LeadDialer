@@ -70,7 +70,7 @@
         android:text="No employees found."
         android:textColor="#AEAEB2"
         android:textSize="15sp"
-        android:fontFamily="@font/nunito_semibold"
+        android:fontFamily="@font/poppins"
         android:visibility="gone" />
 
     <androidx.recyclerview.widget.RecyclerView

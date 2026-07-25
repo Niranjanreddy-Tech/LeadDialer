@@ -83,7 +83,7 @@
             android:textStyle="bold"
             android:textColor="#FFFFFF"
             android:background="@drawable/bg_filter_chip_active"
-            android:fontFamily="@font/nunito_extrabold"/>
+            android:fontFamily="@font/poppins"/>
 
         <TextView
             android:id="@+id/btnFilterPending"
@@ -96,7 +96,7 @@
             android:textSize="13sp"
             android:textColor="#64748B"
             android:background="@drawable/bg_filter_chip_inactive"
-            android:fontFamily="@font/nunito_semibold"/>
+            android:fontFamily="@font/poppins"/>
 
         <TextView
             android:id="@+id/btnFilterApproved"
@@ -109,7 +109,7 @@
             android:textSize="13sp"
             android:textColor="#64748B"
             android:background="@drawable/bg_filter_chip_inactive"
-            android:fontFamily="@font/nunito_semibold"/>
+            android:fontFamily="@font/poppins"/>
 
         <TextView
             android:id="@+id/btnFilterRejected"
@@ -121,7 +121,7 @@
             android:textSize="13sp"
             android:textColor="#64748B"
             android:background="@drawable/bg_filter_chip_inactive"
-            android:fontFamily="@font/nunito_semibold"/>
+            android:fontFamily="@font/poppins"/>
 
     </LinearLayout>
 
@@ -135,7 +135,7 @@
         android:text="0 requests"
         android:textColor="#9BA8B5"
         android:textSize="12sp"
-        android:fontFamily="@font/nunito_semibold"/>
+        android:fontFamily="@font/poppins"/>
 
     <ProgressBar
         android:id="@+id/progressAdminEmployeeLeaves"
@@ -166,7 +166,7 @@
         android:text="No leave requests found"
         android:textColor="#C0C8D0"
         android:textSize="15sp"
-        android:fontFamily="@font/nunito_semibold"
+        android:fontFamily="@font/poppins"
         android:visibility="gone"/>
 
 </LinearLayout>

@@ -15,7 +15,7 @@
         android:layout_width="match_parent"
         android:layout_height="wrap_content"
         android:text="Late Attendance"
-        android:fontFamily="@font/nunito_extrabold"
+        android:fontFamily="@font/poppins"
         android:textColor="#C62828"
         android:textSize="18sp"
         android:textStyle="bold"

@@ -30,7 +30,7 @@
                 android:textColor="#FF6A00"
                 android:textSize="32sp"
                 android:textStyle="bold"
-                android:fontFamily="@font/nunito_extrabold"/>
+                android:fontFamily="@font/poppins"/>
         </FrameLayout>
 
         <LinearLayout
@@ -48,7 +48,7 @@
                 android:textColor="#2A2A35"
                 android:textSize="22sp"
                 android:textStyle="bold"
-                android:fontFamily="@font/nunito_extrabold"/>
+                android:fontFamily="@font/poppins"/>
 
             <ImageButton
                 android:id="@+id/btnEditPersonal"
@@ -93,7 +93,7 @@
                     android:textColor="#2A2A35"
                     android:textSize="16sp"
                     android:textStyle="bold"
-                    android:fontFamily="@font/nunito_extrabold"
+                    android:fontFamily="@font/poppins"
                     android:layout_marginBottom="16dp"/>
 
                 <!-- Employee ID -->
@@ -208,7 +208,7 @@
                     android:textColor="#2A2A35"
                     android:textSize="16sp"
                     android:textStyle="bold"
-                    android:fontFamily="@font/nunito_extrabold"
+                    android:fontFamily="@font/poppins"
                     android:layout_marginBottom="16dp"/>
 
                 <!-- Phone -->
@@ -323,7 +323,7 @@
                             android:textColor="#2A2A35"
                             android:textSize="16sp"
                             android:textStyle="bold"
-                            android:fontFamily="@font/nunito_extrabold"/>
+                            android:fontFamily="@font/poppins"/>
                     </LinearLayout>
 
                     <!-- Apply Leave Button -->

@@ -23,6 +23,9 @@
         <item name="android:outlineAmbientShadowColor" tools:targetApi="p">#44000000</item>
         <item name="android:outlineSpotShadowColor"   tools:targetApi="p">#77000000</item>
 
+        <item name="android:fontFamily">@font/poppins</item>
+        <item name="fontFamily">@font/poppins</item>
+
         <item name="materialCardViewStyle">@style/IPhoneCardView</item>
 
     </style>

@@ -30,7 +30,7 @@
                 android:textColor="#2A2A35"
                 android:textSize="18sp"
                 android:textStyle="bold"
-                android:fontFamily="@font/nunito_extrabold"/>
+                android:fontFamily="@font/poppins"/>
 
             <!-- Orange accent dot -->
             <View
