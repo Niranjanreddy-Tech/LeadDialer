@@ -36,7 +36,7 @@ class LeadDialerApp : Application() {
 
         // ── Global Crash Handler ────────────────────────────────────────────────
         // Any unhandled exception (Firebase callback, coroutine, etc.) is caught here.
-        // Crash is reported to Firebase Crashlytics, then app silently restarts.
+        // Crash is reported to Firebase Crashlytics, then custom CrashReportActivity is launched.
         val defaultHandler = Thread.getDefaultUncaughtExceptionHandler()
         Thread.setDefaultUncaughtExceptionHandler { thread, throwable ->
             try {
@@ -48,15 +48,15 @@ class LeadDialerApp : Application() {
                     recordException(throwable)
                 }
 
-                // Restart app gracefully instead of showing crash dialog
-                val intent = packageManager.getLaunchIntentForPackage(packageName)?.apply {
+                // Launch detailed diagnostics activity instead of silent crash/restart
+                val intent = Intent(this, CrashReportActivity::class.java).apply {
+                    putExtra("exception_message", throwable.localizedMessage ?: throwable.message ?: "Unknown Exception")
+                    putExtra("stack_trace", Log.getStackTraceString(throwable))
                     addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TASK)
                 }
-                if (intent != null) {
-                    startActivity(intent)
-                }
+                startActivity(intent)
             } catch (e: Exception) {
-                // If restart itself fails, fall back to system handler
+                // If custom handler fails, fall back to system handler
                 defaultHandler?.uncaughtException(thread, throwable)
             } finally {
                 // Kill the crashed process cleanly

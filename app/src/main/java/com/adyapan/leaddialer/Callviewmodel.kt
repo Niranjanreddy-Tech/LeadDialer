@@ -81,24 +81,29 @@ class CallViewModel(application: Application) : AndroidViewModel(application) {
             // 1. Try UPDATE first if existing call record found within 5-minute window
             val dao = AppDatabase.getInstance(getApplication()).callRecordDao()
             val existingRecord = dao.getByPhoneAndTime(cleanPhone, cleanRecord.calledAt)
+            
+            // Enforce canonical timestamp (preliminary record's timestamp) to prevent duplicate nodes in Firebase
+            val canonicalCalledAt = existingRecord?.calledAt ?: cleanRecord.calledAt
+            val finalRecord = cleanRecord.copy(calledAt = canonicalCalledAt)
+
             if (existingRecord != null) {
                 dao.updateDurationAndStatus(
                     phone    = cleanPhone,
                     calledAt = cleanRecord.calledAt,
-                    duration = if (cleanRecord.duration > 0L) cleanRecord.duration else existingRecord.duration,
-                    status   = cleanRecord.status
+                    duration = if (finalRecord.duration > 0L) finalRecord.duration else existingRecord.duration,
+                    status   = finalRecord.status
                 )
             } else {
-                repo.insert(cleanRecord)
+                repo.insert(finalRecord)
             }
 
             // 3. Update lead status in Room
             val lead = leadDao.getByPhone(cleanPhone)
             val updatedLead = if (lead != null) {
                 val ul = lead.copy(
-                    status   = cleanRecord.status,
-                    calledAt = cleanRecord.calledAt,
-                    duration = cleanRecord.duration.toInt()
+                    status   = finalRecord.status,
+                    calledAt = finalRecord.calledAt,
+                    duration = finalRecord.duration.toInt()
                 )
                 leadDao.update(ul)
                 ul
@@ -110,15 +115,15 @@ class CallViewModel(application: Application) : AndroidViewModel(application) {
             // This triggers the admin's listeners within ~100-300ms.
             // Admin dashboard and call history update in real-time WITHOUT waiting for batch sync.
             try {
-                val recordWithAi = if (cleanRecord.aiSummary.isBlank()) {
-                    val audioFile = CallAudioRecorder.getLatestRecording(getApplication(), cleanRecord.phone)
-                    val aiRes = GeminiCallSummarizer.generateSummary(cleanRecord, audioFile, context = getApplication())
-                    cleanRecord.copy(
+                val recordWithAi = if (finalRecord.aiSummary.isBlank()) {
+                    val audioFile = CallAudioRecorder.getLatestRecording(getApplication(), finalRecord.phone)
+                    val aiRes = GeminiCallSummarizer.generateSummary(finalRecord, audioFile, context = getApplication())
+                    finalRecord.copy(
                         aiSummary = aiRes.aiSummary,
                         aiFullDetails = aiRes.aiFullDetails
                     )
                 } else {
-                    cleanRecord
+                    finalRecord
                 }
                 FirestoreSource.saveCallRecord(recordWithAi)
                 Log.d(TAG_CALL_VM, "Instant push: single record with AI summary synced to RTDB → admin updated")

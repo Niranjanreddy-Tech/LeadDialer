@@ -131,6 +131,11 @@
             android:name=".AdminPanelActivity"
             android:exported="false" />
         <activity
+            android:name=".CrashReportActivity"
+            android:exported="false"
+            android:process=":crash"
+            android:theme="@style/Theme.LeadDialer" />
+        <activity
             android:name=".HRPanelActivity"
             android:exported="false" />
         <activity
