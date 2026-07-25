@@ -9,7 +9,7 @@ import androidx.sqlite.db.SupportSQLiteDatabase
 
 @Database(
     entities     = [Lead::class, CallRecord::class, AttendanceRecord::class],
-    version      = 13,
+    version      = 14,
     exportSchema = false
 )
 abstract class AppDatabase : RoomDatabase() {

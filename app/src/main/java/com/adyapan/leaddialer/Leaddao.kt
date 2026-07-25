@@ -55,8 +55,8 @@ interface LeadDao {
     @Query("DELETE FROM leads")
     suspend fun deleteAll()
 
-    // Delete old called leads (calledAt > 0 AND older than cutoff) to free phone storage
-    @Query("DELETE FROM leads WHERE calledAt > 0 AND calledAt < :cutoff")
+    // Delete old leads (called or uncalled) older than cutoff to free phone storage. Keeps Important leads.
+    @Query("DELETE FROM leads WHERE (CASE WHEN calledAt > 0 THEN calledAt ELSE updatedAt END) < :cutoff AND status != 'Interested' AND status != 'Sales Done' AND salesDone = 0")
     suspend fun deleteOldCalledLeads(cutoff: Long)
 
     @Query("SELECT * FROM leads")

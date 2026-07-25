@@ -392,7 +392,8 @@ object FirestoreSource {
                         collegeCity = doc.getString("collegeCity") ?: "",
                         isHotLead   = false,
                         calledBy    = doc.getString("calledBy")    ?: "",
-                        salesDone   = doc.getBoolean("salesDone")  ?: false
+                        salesDone   = doc.getBoolean("salesDone")  ?: false,
+                        updatedAt   = doc.getLong("updatedAt")     ?: 0L
                     )
                 }.getOrNull()
             }
@@ -404,9 +405,9 @@ object FirestoreSource {
 
     suspend fun performLeadRetentionCleanup(uid: String) {
         try {
-            val thirtyDaysAgo = System.currentTimeMillis() - (30L * 24 * 60 * 60 * 1000)
+            val sevenDaysAgo = System.currentTimeMillis() - (7L * 24 * 60 * 60 * 1000)
             
-            // 1. Cleanup RTDB Leads older than 30 days that are NOT important (salesDone, Interested, Hot)
+            // 1. Cleanup RTDB Leads older than 7 days that are NOT important (salesDone, Interested, Hot)
             val targetRef = rtdb.child(uid)
             val snapshot = targetRef.get().await()
             val updates = mutableMapOf<String, Any?>()
@@ -415,11 +416,13 @@ object FirestoreSource {
                 val map = leadNode.value as? Map<*, *>
                 if (map != null) {
                     val calledAt = (map["calledAt"] as? Number)?.toLong() ?: 0L
+                    val updatedAt = (map["updatedAt"] as? Number)?.toLong() ?: 0L
                     val salesDone = (map["salesDone"] as? Boolean) ?: false
                     val status = map["status"]?.toString() ?: "Pending"
                     
-                    val isImportant = salesDone || status == "Interested" || status == "Hot"
-                    if (calledAt > 0 && calledAt < thirtyDaysAgo && !isImportant) {
+                    val isImportant = salesDone || status == "Interested" || status == "Hot" || status == "Sales Done" || status == "Sale Done"
+                    val leadTime = if (calledAt > 0) calledAt else updatedAt
+                    if (leadTime > 0 && leadTime < sevenDaysAgo && !isImportant) {
                         updates[leadNode.key ?: ""] = null
                     }
                 }
@@ -429,17 +432,19 @@ object FirestoreSource {
                 Log.d(TAG, "performLeadRetentionCleanup (RTDB): deleted ${updates.size} old leads for user $uid")
             }
 
-            // 2. Cleanup Firestore Leads older than 30 days that are NOT important (just in case)
+            // 2. Cleanup Firestore Leads older than 7 days that are NOT important (just in case)
             val fsSnapshot = leadsCol.whereEqualTo("userId", uid).get().await()
             val batch = db.batch()
             var hasFsUpdates = false
             fsSnapshot.documents.forEach { doc ->
                 val calledAt = doc.getLong("calledAt") ?: 0L
+                val updatedAt = doc.getLong("updatedAt") ?: doc.getTimestamp("updatedAt")?.toDate()?.time ?: 0L
                 val salesDone = doc.getBoolean("salesDone") ?: false
                 val status = doc.getString("status") ?: "Pending"
                 
-                val isImportant = salesDone || status == "Interested" || status == "Hot"
-                if (calledAt > 0 && calledAt < thirtyDaysAgo && !isImportant) {
+                val isImportant = salesDone || status == "Interested" || status == "Hot" || status == "Sales Done" || status == "Sale Done"
+                val leadTime = if (calledAt > 0) calledAt else updatedAt
+                if (leadTime > 0 && leadTime < sevenDaysAgo && !isImportant) {
                     batch.delete(doc.reference)
                     hasFsUpdates = true
                 }
@@ -511,7 +516,8 @@ object FirestoreSource {
                 collegeCity = map["collegeCity"]?.toString() ?: "",
                 isHotLead   = false,
                 calledBy    = map["calledBy"]?.toString()    ?: "",
-                salesDone   = (map["salesDone"] as? Boolean) ?: false
+                salesDone   = (map["salesDone"] as? Boolean) ?: false,
+                updatedAt   = (map["updatedAt"] as? Number)?.toLong() ?: 0L
             )
         }.getOrNull()
     }

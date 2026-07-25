@@ -19,5 +19,6 @@ data class Lead(
     val collegeCity : String  = "",
     val isHotLead   : Boolean = false,  // kept for DB schema compat — no longer used in logic
     val calledBy    : String  = "",
-    val salesDone   : Boolean = false
+    val salesDone   : Boolean = false,
+    val updatedAt   : Long    = 0L
 )

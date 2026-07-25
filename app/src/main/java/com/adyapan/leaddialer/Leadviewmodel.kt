@@ -161,6 +161,9 @@ class LeadViewModel(application: Application) : AndroidViewModel(application) {
         Log.d("LeadViewModel", "loadMoreLeads: Limit increased to ${currentLimit + 50}")
     }
 
+    private var lastRecentSyncTime = 0L
+    private val SYNC_THROTTLE_MS = 5 * 60 * 1000L // 5 minutes throttle
+
     /**
      * One-time sync from Firebase → Room.
      * Call this ONLY on first login or when employee explicitly pulls to refresh.
@@ -178,6 +181,12 @@ class LeadViewModel(application: Application) : AndroidViewModel(application) {
      * Keeps read costs minimal on screen load.
      */
     fun syncRecentFromFirebase() = viewModelScope.launch(Dispatchers.IO) {
+        val now = System.currentTimeMillis()
+        if (now - lastRecentSyncTime < SYNC_THROTTLE_MS) {
+            Log.d(TAG_REPO, "syncRecentFromFirebase: skipped (throttled)")
+            return@launch
+        }
+        lastRecentSyncTime = now
         Log.d(TAG_REPO, "syncRecentFromFirebase: starting")
         repo.syncFromFirestore(limitVal = 50)
         refreshStats()
