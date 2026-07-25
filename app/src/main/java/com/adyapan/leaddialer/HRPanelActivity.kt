@@ -67,9 +67,7 @@ enum class HRScreen(val title: String, val icon: ImageVector) {
     Recruitment("Recruitment", Icons.Default.Work),
     Attendance("Attendance", Icons.Default.DateRange),
     Leaves("Leaves", Icons.Default.AccessTime),
-    Sales("Sales", Icons.Default.TrendingUp),
     Documents("Documents", Icons.Default.Description),
-    Performance("Performance", Icons.Default.Star),
     Announcements("Announcements", Icons.Default.Notifications),
     Settings("Settings", Icons.Default.Settings)
 }
@@ -314,9 +312,7 @@ fun HRPortalMainLayout(
                             }
                         )
                     }
-                    HRScreen.Sales -> AdminSalesScreen(viewModel)
                     HRScreen.Documents -> DocumentsScreen()
-                    HRScreen.Performance -> PerformanceScreen(viewModel)
                     HRScreen.Announcements -> AnnouncementsScreen()
                     HRScreen.Settings -> HRSettingsScreen()
                 }
