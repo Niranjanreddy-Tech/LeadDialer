@@ -358,9 +358,9 @@ class LoginPage : AppCompatActivity() {
                     contentAlignment = Alignment.Center
                 ) {
                     Text(
-                        text = "Powered by Adyapan",
+                        text = "Powered by SR'S ADYAPAN PRIVATE LIMITED",
                         color = Color(0xFFAEAEB2),
-                        fontSize = 12.sp
+                        fontSize = 11.sp
                     )
                 }
 
@@ -559,14 +559,24 @@ class LoginPage : AppCompatActivity() {
             return
         }
 
+        val firestore = FirebaseFirestore.getInstance()
+
         val isAdmin = try {
             withContext(Dispatchers.IO) {
-                FirebaseFirestore.getInstance()
-                    .collection("admins")
-                    .document(uid)
-                    .get()
-                    .await()
-                    .exists()
+                val adminDoc = firestore.collection("admins").document(uid).get().await()
+                if (adminDoc.exists()) {
+                    true
+                } else {
+                    val userDoc = firestore.collection("users").document(uid).get().await()
+                    val role = userDoc?.getString("role")?.lowercase() ?: ""
+                    val isAdm = role == "admin"
+                    if (isAdm) {
+                        // Ensure admins/{uid} document exists for future fast lookups
+                        firestore.collection("admins").document(uid)
+                            .set(mapOf("email" to (auth.currentUser?.email ?: ""), "createdAt" to System.currentTimeMillis()), SetOptions.merge())
+                    }
+                    isAdm
+                }
             }
         } catch (e: Exception) {
             false
@@ -574,18 +584,25 @@ class LoginPage : AppCompatActivity() {
 
         FirestoreSource.setAdminStatus(isAdmin)
 
+        // Subscribe this device to FCM topic so Cloud Function can send
+        // announcements in one shot without looping through user tokens.
+        FirebaseMessaging.getInstance().subscribeToTopic("all_employees")
+
         if (isAdmin) {
             startActivity(Intent(this, AdminPanelActivity::class.java))
             finish()
         } else {
             val isHR = try {
                 withContext(Dispatchers.IO) {
-                    FirebaseFirestore.getInstance()
-                        .collection("hrs")
-                        .document(uid)
-                        .get()
-                        .await()
-                        .exists()
+                    val hrDoc = firestore.collection("hrs").document(uid).get().await()
+                    if (hrDoc.exists()) {
+                        true
+                    } else {
+                        val userDoc = firestore.collection("users").document(uid).get().await()
+                        val role = userDoc?.getString("role")?.lowercase() ?: ""
+                        val desig = userDoc?.getString("designation")?.lowercase() ?: ""
+                        role == "hr" || desig.contains("hr")
+                    }
                 }
             } catch (e: Exception) {
                 false
@@ -608,15 +625,31 @@ class LoginPage : AppCompatActivity() {
         finish()
     }
 
-    private fun saveUserRole(uid: String, name: String, email: String, token: String, role: String) {
-        FirebaseInstallations.getInstance().id
-            .addOnSuccessListener { fid ->
-                FirebaseFirestore.getInstance()
-                    .collection("users")
-                    .document(uid)
-                    .set(
+    private fun saveUserRole(uid: String, fallbackName: String, email: String, token: String, role: String) {
+        val userDocRef = FirebaseFirestore.getInstance().collection("users").document(uid)
+        userDocRef.get().addOnSuccessListener { doc ->
+            val existingName = doc.getString("name")?.takeIf { it.isNotBlank() }
+                ?: doc.getString("displayName")?.takeIf { it.isNotBlank() }
+                ?: auth.currentUser?.displayName?.takeIf { it.isNotBlank() }
+                ?: fallbackName.replaceFirstChar { it.uppercase() }
+
+            if (auth.currentUser?.displayName != existingName) {
+                try {
+                    val profileUpdates = com.google.firebase.auth.UserProfileChangeRequest.Builder()
+                        .setDisplayName(existingName)
+                        .build()
+                    auth.currentUser?.updateProfile(profileUpdates)
+                } catch (_: Exception) { }
+            }
+
+            prefs.edit().putString(KEY_EMPLOYEE_NAME, existingName).apply()
+
+            FirebaseInstallations.getInstance().id
+                .addOnSuccessListener { fid ->
+                    userDocRef.set(
                         mapOf(
-                            "name" to name,
+                            "name" to existingName,
+                            "displayName" to existingName,
                             "email" to email,
                             "fcmToken" to token,
                             "role" to role,
@@ -624,20 +657,47 @@ class LoginPage : AppCompatActivity() {
                         ),
                         SetOptions.merge()
                     )
-            }
-            .addOnFailureListener { e ->
-                FirebaseFirestore.getInstance()
-                    .collection("users")
-                    .document(uid)
-                    .set(
+                }
+                .addOnFailureListener {
+                    userDocRef.set(
                         mapOf(
-                            "name" to name,
+                            "name" to existingName,
+                            "displayName" to existingName,
                             "email" to email,
                             "fcmToken" to token,
                             "role" to role
                         ),
                         SetOptions.merge()
                     )
-            }
+                }
+        }.addOnFailureListener {
+            val resolved = fallbackName.replaceFirstChar { it.uppercase() }
+            FirebaseInstallations.getInstance().id
+                .addOnSuccessListener { fid ->
+                    userDocRef.set(
+                        mapOf(
+                            "name" to resolved,
+                            "displayName" to resolved,
+                            "email" to email,
+                            "fcmToken" to token,
+                            "role" to role,
+                            "activeDeviceId" to fid
+                        ),
+                        SetOptions.merge()
+                    )
+                }
+                .addOnFailureListener {
+                    userDocRef.set(
+                        mapOf(
+                            "name" to resolved,
+                            "displayName" to resolved,
+                            "email" to email,
+                            "fcmToken" to token,
+                            "role" to role
+                        ),
+                        SetOptions.merge()
+                    )
+                }
+        }
     }
 }

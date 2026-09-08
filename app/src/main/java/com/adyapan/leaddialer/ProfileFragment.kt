@@ -290,23 +290,40 @@ class ProfileFragment : Fragment() {
 
         view.findViewById<View>(R.id.etManageDepartment).visibility = View.GONE
         view.findViewById<View>(R.id.etManageManager).visibility    = View.GONE
-        view.findViewById<View>(R.id.etManageLocation).visibility   = View.GONE
+        view.findViewById<View>(R.id.spinnerLocation).visibility   = View.GONE
 
         etName.setText(currentProfile?.name ?: fallbackName)
         etPhone.setText(currentProfile?.phone ?: "")
 
         view.findViewById<Button>(R.id.btnSaveProfile).setOnClickListener {
             lifecycleScope.launch {
+                val newName = etName.text.toString().trim()
+                val newPhone = etPhone.text.toString().trim()
                 val updated = currentProfile?.copy(
-                    name  = etName.text.toString().trim(),
-                    phone = etPhone.text.toString().trim()
+                    name  = newName,
+                    phone = newPhone
                 ) ?: UserProfile(
                     uid   = uid,
-                    name  = etName.text.toString().trim(),
+                    name  = newName,
                     email = fallbackEmail,
-                    phone = etPhone.text.toString().trim()
+                    phone = newPhone
                 )
                 val ok = FirestoreSource.saveUserProfile(updated)
+                if (ok) {
+                    try {
+                        val profileUpdates = com.google.firebase.auth.UserProfileChangeRequest.Builder()
+                            .setDisplayName(newName)
+                            .build()
+                        FirebaseAuth.getInstance().currentUser?.updateProfile(profileUpdates)?.await()
+                    } catch (e: Exception) {
+                        android.util.Log.e("ProfileFragment", "updateProfile error: ${e.message}")
+                    }
+                    try {
+                        LoginPage.getEncryptedPrefs(requireContext()).edit()
+                            .putString(LoginPage.KEY_EMPLOYEE_NAME, newName)
+                            .apply()
+                    } catch (e: Exception) { }
+                }
                 Toast.makeText(
                     requireContext(),
                     if (ok) "Profile updated" else "Failed to update",
@@ -426,7 +443,7 @@ class ProfileFragment : Fragment() {
                 tvTo.setTextColor(resources.getColor(android.R.color.black, null))
                 toSelected = true
             }, toCal.get(Calendar.YEAR), toCal.get(Calendar.MONTH), toCal.get(Calendar.DAY_OF_MONTH))
-            dp.datePicker.minDate = if (fromSelected) fromCal.timeInMillis else todayMs   // 
+            dp.datePicker.minDate = if (fromSelected) fromCal.timeInMillis else todayMs
             dp.show()
         }
 
@@ -437,66 +454,18 @@ class ProfileFragment : Fragment() {
         val btnSubmit = view.findViewById<Button>(R.id.btnSubmitLeave)
         btnSubmit.setOnClickListener {
             val selectedType = spinnerLeave.selectedItem.toString()
-            
-            // Dynamic check of available balance
-            var available = 0.0
-            try {
-                val sdfDoj = SimpleDateFormat("dd/MM/yyyy", Locale.getDefault())
-                val refStartCal = Calendar.getInstance().apply {
-                    set(Calendar.YEAR, 2026)
-                    set(Calendar.MONTH, Calendar.JULY) // July is 6 (0-indexed)
-                    set(Calendar.DAY_OF_MONTH, 1)
-                    set(Calendar.HOUR_OF_DAY, 0); set(Calendar.MINUTE, 0)
-                    set(Calendar.SECOND, 0); set(Calendar.MILLISECOND, 0)
-                }
 
-                val calNow = Calendar.getInstance()
-                var monthsPassed = 0
-                if (calNow.after(refStartCal)) {
-                    val yearDiff = calNow.get(Calendar.YEAR) - refStartCal.get(Calendar.YEAR)
-                    val monthDiff = calNow.get(Calendar.MONTH) - refStartCal.get(Calendar.MONTH)
-                    monthsPassed = yearDiff * 12 + monthDiff
-                }
-                val totalEarned = (monthsPassed + 1).toDouble().coerceAtLeast(0.0)
-                val taken = allLeaves.sumOf { req ->
-                    var isAfterJuly2026 = false
-                    try {
-                        val reqDate = sdfDoj.parse(req.fromDate)
-                        if (reqDate != null) {
-                            isAfterJuly2026 = !reqDate.before(refStartCal.time)
-                        }
-                    } catch (e: Exception) {
-                        e.printStackTrace()
-                    }
+            // ── POLICY: No paid leaves for any employee — Sick/Casual/Half Day = LOP always ──
+            val isLeavableType = selectedType.equals("Sick Leave", ignoreCase = true) ||
+                selectedType.equals("Casual Leave", ignoreCase = true) ||
+                selectedType.equals("Half Day", ignoreCase = true)
 
-                    if (!isAfterJuly2026) {
-                        0.0
-                    } else if (req.status == "Rejected" || req.leaveType.contains("LOP", ignoreCase = true)) {
-                        0.0
-                    } else if (req.leaveType.equals("Half Day", ignoreCase = true)) {
-                        0.5
-                    } else {
-                        1.0
-                    }
-                }
-                available = (totalEarned - taken).coerceAtLeast(0.0)
-            } catch (e: Exception) {
-                e.printStackTrace()
+            val leaveType = if (isLeavableType) "LOP" else selectedType
+
+            if (isLeavableType) {
+                Toast.makeText(requireContext(), "No paid leave balance. Applied as LOP (Loss of Pay).", Toast.LENGTH_SHORT).show()
             }
 
-            val required = if (selectedType.equals("Half Day", ignoreCase = true)) 0.5 else 1.0
-            val leaveType = if (available < required && 
-                (selectedType.equals("Sick Leave", ignoreCase = true) || 
-                 selectedType.equals("Casual Leave", ignoreCase = true) || 
-                 selectedType.equals("Half Day", ignoreCase = true))) {
-                "LOP"
-            } else {
-                selectedType
-            }
-
-            if (leaveType == "LOP" && !selectedType.equals("LOP", ignoreCase = true)) {
-                Toast.makeText(requireContext(), "Out of paid leave balance. Applied as LOP (Loss of Pay).", Toast.LENGTH_LONG).show()
-            }
 
             val fromDate   = tvFrom.text.toString()
             val toDate     = tvTo.text.toString()

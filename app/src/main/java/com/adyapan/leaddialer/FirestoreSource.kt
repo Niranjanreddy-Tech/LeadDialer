@@ -79,8 +79,12 @@ object FirestoreSource {
 
     private fun callDocId(uid: String, phone: String, calledAt: Long): String {
         val cleanPhone = phone.filter { it.isDigit() }.takeLast(10)
-        val timeBucket = (calledAt / 300_000L) * 300_000L // 5-minute bucket prevents duplicates across ring/end/popup
-        return "${uid}_${cleanPhone}_$timeBucket"
+        // Canonical 2-second time bucket (2000ms):
+        // Prevents duplicate RTDB nodes caused by millisecond timestamp drift between
+        // app-initiated dial time (e.g. :123ms) and Android OS CallLog time (e.g. :000ms).
+        // Calls to different numbers or calls > 2s apart get completely separate nodes.
+        val canonicalTime = (calledAt / 2000L) * 2000L
+        return "${uid}_${cleanPhone}_${canonicalTime}"
     }
 
     private fun attendDocId(uid: String, date: String) =
@@ -129,9 +133,9 @@ object FirestoreSource {
     suspend fun getEmployeeDisplayName(uid: String): String {
         return try {
             val doc = usersCol.document(uid).get().await()
-            doc.getString("displayName")?.takeIf { it.isNotBlank() }
-                ?: doc.getString("name")?.takeIf { it.isNotBlank() }
-                ?: doc.getString("email")?.substringBefore("@")
+            doc.getString("name")?.takeIf { it.isNotBlank() }
+                ?: doc.getString("displayName")?.takeIf { it.isNotBlank() }
+                ?: doc.getString("email")?.substringBefore("@")?.replaceFirstChar { it.uppercase() }
                 ?: "Employee"
         } catch (e: Exception) {
             Log.e(TAG, "getEmployeeDisplayName error: ${e.message}")
@@ -153,16 +157,38 @@ object FirestoreSource {
     suspend fun saveLead(lead: Lead): String? {
         val uid = currentUid() ?: return null
         val docId = leadDocId(uid, lead.phone)
-
         val targetUserId = lead.calledBy.ifBlank { uid }
-        val isPremium = lead.salesDone
 
         return try {
             val user = auth.currentUser
             val empName = user?.displayName?.takeIf { it.isNotBlank() }
                 ?: user?.email?.substringBefore("@") ?: "Employee"
 
-            val data = hashMapOf<String, Any>(
+            // ── STEP 1: Fetch old status from RTDB only (no Firestore read) ──
+            var oldStats: Map<String, Long>? = null
+            try {
+                val oldSnap = rtdb.child(targetUserId).child(docId).get().await()
+                if (oldSnap.exists()) {
+                    val oldMap = oldSnap.value as? Map<*, *>
+                    val oldStatus = oldMap?.get("status")?.toString()
+                    val oldSalesDone = (oldMap?.get("salesDone") as? Boolean) ?: false
+                    oldStats = getLeadCountersState(oldStatus, oldSalesDone)
+                }
+            } catch (ce: Exception) {
+                Log.w(TAG, "saveLead: Failed to fetch old state: ${ce.message}")
+            }
+
+            val newStats = getLeadCountersState(lead.status, lead.salesDone)
+            val diffs = mutableMapOf<String, Long>()
+            if (oldStats != null) {
+                newStats.forEach { (k, v) -> diffs[k] = v - (oldStats[k] ?: 0L) }
+            } else {
+                diffs.putAll(newStats)
+            }
+            adjustLeadCounters(targetUserId, diffs)
+
+            // ── STEP 2: ALL leads go to RTDB (Firestore writes removed — cost fix) ──
+            val rtdbData = hashMapOf<String, Any>(
                 "userId"       to targetUserId,
                 "employeeName" to empName,
                 "email"        to (user?.email ?: ""),
@@ -176,55 +202,10 @@ object FirestoreSource {
                 "collegeCity"  to lead.collegeCity,
                 "calledBy"     to lead.calledBy,
                 "salesDone"    to lead.salesDone,
-                "updatedAt"    to FieldValue.serverTimestamp()
+                "updatedAt"    to System.currentTimeMillis()
             )
-
-            // ── STEP 1: Fetch old status to compute counter delta ──
-            var oldStats: Map<String, Long>? = null
-            try {
-                val oldSnap = rtdb.child(targetUserId).child(docId).get().await()
-                if (oldSnap.exists()) {
-                    val oldMap = oldSnap.value as? Map<*, *>
-                    val oldStatus = oldMap?.get("status")?.toString()
-                    val oldSalesDone = (oldMap?.get("salesDone") as? Boolean) ?: false
-                    oldStats = getLeadCountersState(oldStatus, oldSalesDone)
-                } else {
-                    val fsDoc = leadsCol.document(docId).get().await()
-                    if (fsDoc.exists()) {
-                        val oldStatus = fsDoc.getString("status")
-                        val oldSalesDone = fsDoc.getBoolean("salesDone") ?: false
-                        oldStats = getLeadCountersState(oldStatus, oldSalesDone)
-                    }
-                }
-            } catch (ce: Exception) {
-                Log.w(TAG, "saveLead: Failed to fetch old state for counters, assuming new: ${ce.message}")
-            }
-
-            val newStats = getLeadCountersState(lead.status, lead.salesDone)
-            val diffs = mutableMapOf<String, Long>()
-            if (oldStats != null) {
-                newStats.forEach { (k, v) ->
-                    diffs[k] = v - (oldStats[k] ?: 0L)
-                }
-            } else {
-                diffs.putAll(newStats)
-            }
-            adjustLeadCounters(targetUserId, diffs)
-
-            // ── STEP 2: Save lead content ──
-            if (isPremium) {
-                leadsCol.document(docId).set(data, SetOptions.merge()).await()
-                salesCol.document(docId).set(data, SetOptions.merge()).await()
-                rtdb.child(targetUserId).child(docId).removeValue().await()
-                Log.d(TAG, "saveLead (Premium) OK: $docId")
-            } else {
-                val rtdbData = data.toMutableMap()
-                rtdbData["updatedAt"] = System.currentTimeMillis()
-                rtdb.child(targetUserId).child(docId).setValue(rtdbData).await()
-                leadsCol.document(docId).delete().await()
-                salesCol.document(docId).delete().await()
-                Log.d(TAG, "saveLead (RTDB) OK: $docId")
-            }
+            rtdb.child(targetUserId).child(docId).setValue(rtdbData).await()
+            Log.d(TAG, "saveLead (RTDB-only) OK: $docId")
             docId
         } catch (e: Exception) {
             Log.e(TAG, "saveLead error: ${e.message}")
@@ -293,34 +274,22 @@ object FirestoreSource {
         val uid = currentUid() ?: return false
         val docId = leadDocId(uid, phone)
         return try {
-            var oldStats: Map<String, Long>? = null
+            // Fetch old state from RTDB only (no Firestore read — cost fix)
             try {
                 val oldSnap = rtdb.child(uid).child(docId).get().await()
                 if (oldSnap.exists()) {
                     val oldMap = oldSnap.value as? Map<*, *>
                     val oldStatus = oldMap?.get("status")?.toString()
                     val oldSalesDone = (oldMap?.get("salesDone") as? Boolean) ?: false
-                    oldStats = getLeadCountersState(oldStatus, oldSalesDone)
-                } else {
-                    val fsDoc = leadsCol.document(docId).get().await()
-                    if (fsDoc.exists()) {
-                        val oldStatus = fsDoc.getString("status")
-                        val oldSalesDone = fsDoc.getBoolean("salesDone") ?: false
-                        oldStats = getLeadCountersState(oldStatus, oldSalesDone)
-                    }
+                    val diffs = getLeadCountersState(oldStatus, oldSalesDone).mapValues { -it.value }
+                    adjustLeadCounters(uid, diffs)
                 }
             } catch (ce: Exception) {
-                Log.w(TAG, "deleteLead: Failed to fetch old state for counters: ${ce.message}")
+                Log.w(TAG, "deleteLead: Failed to fetch old state: ${ce.message}")
             }
-
-            if (oldStats != null) {
-                val diffs = oldStats.mapValues { -it.value }
-                adjustLeadCounters(uid, diffs)
-            }
-
-            leadsCol.document(docId).delete().await()
+            // Delete from RTDB only (Firestore delete removed — cost fix)
             rtdb.child(uid).child(docId).removeValue().await()
-            Log.d(TAG, "deleteLead OK: $docId")
+            Log.d(TAG, "deleteLead (RTDB-only) OK: $docId")
             true
         } catch (e: Exception) {
             Log.e(TAG, "deleteLead error: ${e.message}")
@@ -333,23 +302,14 @@ object FirestoreSource {
         val uid = currentUid() ?: return false
         return try {
             // Reset counters to 0
-            val ref = FirebaseDatabase.getInstance().getReference("rtdb_counters").child(uid)
-            ref.setValue(mapOf(
-                "total" to 0L,
-                "connected" to 0L,
-                "interested" to 0L,
-                "pending" to 0L,
-                "salesDone" to 0L
-            )).await()
-
-            val snapshot = leadsCol.whereEqualTo("userId", uid).get().await()
-            snapshot.documents.chunked(400).forEach { chunk ->
-                val batch = db.batch()
-                chunk.forEach { doc -> batch.delete(doc.reference) }
-                batch.commit().await()
-            }
+            FirebaseDatabase.getInstance().getReference("rtdb_counters").child(uid)
+                .setValue(mapOf(
+                    "total" to 0L, "connected" to 0L,
+                    "interested" to 0L, "pending" to 0L, "salesDone" to 0L
+                )).await()
+            // Delete from RTDB only (Firestore batch delete removed — cost fix)
             rtdb.child(uid).removeValue().await()
-            Log.d(TAG, "deleteAllLeads OK: uid=$uid")
+            Log.d(TAG, "deleteAllLeads (RTDB-only) OK: uid=$uid")
             true
         } catch (e: Exception) {
             Log.e(TAG, "deleteAllLeads error: ${e.message}")
@@ -358,60 +318,19 @@ object FirestoreSource {
     }
 
 
+    // COST FIX: fetchLeadsOnce() now reads from RTDB instead of Firestore
+    // This eliminates 817K+ Firestore reads/day that were causing high bills
     suspend fun fetchLeadsOnce(statusFilter: String? = null, limitVal: Int? = null): List<Lead> {
-        val uid = currentUid() ?: return emptyList()
-        return try {
-            var query: Query = if (isAdmin) leadsCol else leadsCol.whereEqualTo("userId", uid)
-
-            if (!statusFilter.isNullOrBlank() && statusFilter != "All") {
-                if (statusFilter == "Sales") {
-                    query = query.whereEqualTo("salesDone", true)
-                } else {
-                    query = query.whereEqualTo("status", statusFilter)
-                }
-            }
-
-            if (limitVal != null) {
-                // Ensure query is ordered by updatedAt to get the latest synced leads
-                query = query.orderBy("updatedAt", Query.Direction.DESCENDING).limit(limitVal.toLong())
-            }
-
-            val snapshot = query.get().await()
-            snapshot.documents.mapNotNull { doc ->
-                runCatching {
-                    Lead(
-                        id          = 0,
-                        name        = doc.getString("name")        ?: "",
-                        phone       = doc.getString("phone")       ?: "",
-                        status      = doc.getString("status")      ?: "Pending",
-                        notes       = doc.getString("notes")       ?: "",
-                        calledAt    = doc.getLong("calledAt")      ?: 0L,
-                        duration    = (doc.getLong("duration")     ?: 0L).toInt(),
-                        firestoreId = doc.id,
-                        collegeName = doc.getString("collegeName") ?: "",
-                        collegeCity = doc.getString("collegeCity") ?: "",
-                        isHotLead   = false,
-                        calledBy    = doc.getString("calledBy")    ?: "",
-                        salesDone   = doc.getBoolean("salesDone")  ?: false,
-                        updatedAt   = doc.getLong("updatedAt")     ?: 0L
-                    )
-                }.getOrNull()
-            }
-        } catch (e: Exception) {
-            Log.e(TAG, "fetchLeadsOnce error: ${e.message}")
-            emptyList()
-        }
+        return fetchRtdbLeadsOnce(statusFilter, limitVal)
     }
 
     suspend fun performLeadRetentionCleanup(uid: String) {
         try {
             val sevenDaysAgo = System.currentTimeMillis() - (7L * 24 * 60 * 60 * 1000)
-            
-            // 1. Cleanup RTDB Leads older than 7 days that are NOT important (salesDone, Interested, Hot)
+            // RTDB-only cleanup (Firestore cleanup removed — cost fix)
             val targetRef = rtdb.child(uid)
             val snapshot = targetRef.get().await()
             val updates = mutableMapOf<String, Any?>()
-            
             snapshot.children.forEach { leadNode ->
                 val map = leadNode.value as? Map<*, *>
                 if (map != null) {
@@ -419,8 +338,8 @@ object FirestoreSource {
                     val updatedAt = (map["updatedAt"] as? Number)?.toLong() ?: 0L
                     val salesDone = (map["salesDone"] as? Boolean) ?: false
                     val status = map["status"]?.toString() ?: "Pending"
-                    
-                    val isImportant = salesDone || status == "Interested" || status == "Hot" || status == "Sales Done" || status == "Sale Done"
+                    val isImportant = salesDone || status == "Interested" || status == "Hot"
+                        || status == "Sales Done" || status == "Sale Done"
                     val leadTime = if (calledAt > 0) calledAt else updatedAt
                     if (leadTime > 0 && leadTime < sevenDaysAgo && !isImportant) {
                         updates[leadNode.key ?: ""] = null
@@ -429,29 +348,7 @@ object FirestoreSource {
             }
             if (updates.isNotEmpty()) {
                 targetRef.updateChildren(updates).await()
-                Log.d(TAG, "performLeadRetentionCleanup (RTDB): deleted ${updates.size} old leads for user $uid")
-            }
-
-            // 2. Cleanup Firestore Leads older than 7 days that are NOT important (just in case)
-            val fsSnapshot = leadsCol.whereEqualTo("userId", uid).get().await()
-            val batch = db.batch()
-            var hasFsUpdates = false
-            fsSnapshot.documents.forEach { doc ->
-                val calledAt = doc.getLong("calledAt") ?: 0L
-                val updatedAt = doc.getLong("updatedAt") ?: doc.getTimestamp("updatedAt")?.toDate()?.time ?: 0L
-                val salesDone = doc.getBoolean("salesDone") ?: false
-                val status = doc.getString("status") ?: "Pending"
-                
-                val isImportant = salesDone || status == "Interested" || status == "Hot" || status == "Sales Done" || status == "Sale Done"
-                val leadTime = if (calledAt > 0) calledAt else updatedAt
-                if (leadTime > 0 && leadTime < sevenDaysAgo && !isImportant) {
-                    batch.delete(doc.reference)
-                    hasFsUpdates = true
-                }
-            }
-            if (hasFsUpdates) {
-                batch.commit().await()
-                Log.d(TAG, "performLeadRetentionCleanup (Firestore): deleted old non-important leads")
+                Log.d(TAG, "performLeadRetentionCleanup (RTDB): deleted ${updates.size} old leads")
             }
         } catch (e: Exception) {
             Log.e(TAG, "performLeadRetentionCleanup error: ${e.message}")
@@ -720,6 +617,10 @@ object FirestoreSource {
 
     private val rtdbCalls = FirebaseDatabase.getInstance().getReference("callRecords")
 
+    // Thread-safe cache of docIds already synced this session — prevents ConcurrentModificationException
+    // when multiple calls are saved simultaneously from different IO coroutines
+    private val syncedDocIds: MutableSet<String> = java.util.Collections.synchronizedSet(mutableSetOf())
+
     suspend fun saveCallRecord(record: CallRecord): Boolean {
         val uid = currentUid() ?: return false
         val docId = callDocId(uid, record.phone, record.calledAt)
@@ -731,32 +632,28 @@ object FirestoreSource {
                 "status"        to record.status,
                 "duration"      to record.duration,
                 "calledAt"      to record.calledAt,
-                "note"          to record.note,          // Custom message for admin to see
-                "aiSummary"     to record.aiSummary,     // Top 3 key takeaways
-                "aiFullDetails" to record.aiFullDetails  // Full detailed breakdown
+                "note"          to record.note,
+                "aiSummary"     to record.aiSummary,
+                "aiFullDetails" to record.aiFullDetails
             )
 
-            // Check if this record already exists before writing
-            // This prevents double-counting dailyStats when both auto-log AND popup call this
-            val recordRef = rtdbCalls.child(uid).child(docId)
-            val existingSnap = recordRef.get().await()
-            val isNewRecord  = !existingSnap.exists()
+            // COST FIX: No more read-before-write (was 1 extra Firebase read per call)
+            // Use local Set to track new vs existing — zero RTDB reads needed
+            val isNewRecord = syncedDocIds.add(docId) // add() returns true only if newly added
 
-            // Always update/set the record data (idempotent — same docId overwrites)
+            val recordRef = rtdbCalls.child(uid).child(docId)
             recordRef.setValue(data).await()
             Log.d(TAG, "saveCallRecord (RTDB) OK: $docId | isNew=$isNewRecord")
 
-            // Only increment dailyStats counter for NEW records
-            // If record already exists (auto-log was counted), just update data — no double count
+            // Only increment dailyStats for NEW records (not updates)
             if (isNewRecord) {
-                val todayStr = SimpleDateFormat("yyyy-MM-dd", Locale.getDefault()).format(Date(record.calledAt))
+                val todayStr = SimpleDateFormat("yyyy-MM-dd", Locale.US).format(Date(record.calledAt))
                 val statsRef = FirebaseDatabase.getInstance().getReference("dailyStats").child(todayStr).child(uid)
                 statsRef.runTransaction(object : com.google.firebase.database.Transaction.Handler {
                     override fun doTransaction(currentData: com.google.firebase.database.MutableData): com.google.firebase.database.Transaction.Result {
                         val count = (currentData.child("callCount").value as? Number)?.toLong() ?: 0L
                         val dur   = (currentData.child("callDuration").value as? Number)?.toLong() ?: 0L
                         val sales = (currentData.child("salesCount").value as? Number)?.toLong() ?: 0L
-
                         currentData.child("callCount").value = count + 1
                         currentData.child("callDuration").value = dur + record.duration
                         if (record.status == "Sales Done" || record.status == "Sale Done") {
@@ -768,7 +665,7 @@ object FirestoreSource {
                 })
                 Log.d(TAG, "dailyStats incremented for new record: $docId")
             } else {
-                Log.d(TAG, "dailyStats NOT incremented — record already existed: $docId")
+                Log.d(TAG, "dailyStats NOT incremented — already counted: $docId")
             }
 
             true
@@ -1016,6 +913,7 @@ object FirestoreSource {
             val data = hashMapOf(
                 "uid"              to profile.uid,
                 "name"             to profile.name,
+                "displayName"      to profile.name,
                 "email"            to profile.email,
                 "phone"            to profile.phone,
                 "employeeId"       to profile.employeeId,
@@ -1374,7 +1272,11 @@ object FirestoreSource {
             usersCol.document(uid).update(data).await()
             val rtdbData = HashMap(data)
             rtdbData["name"] = name
-            FirebaseDatabase.getInstance().getReference("rtdb_workStatus").child(uid).setValue(rtdbData)
+            try {
+                FirebaseDatabase.getInstance().getReference("rtdb_workStatus").child(uid).setValue(rtdbData).await()
+            } catch (e: Exception) {
+                Log.e(TAG, "updateWorkStatus RTDB write failed for $name: ${e.message}")
+            }
             Log.d(TAG, "updateWorkStatus OK: $status for $name")
 
             // Write status transition log

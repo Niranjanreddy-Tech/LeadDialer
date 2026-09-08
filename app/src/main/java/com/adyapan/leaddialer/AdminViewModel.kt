@@ -111,6 +111,9 @@ class AdminViewModel : ViewModel() {
     // uid → personal phone number (loaded from users collection once)
     private var uidToPhone: Map<String, String> = emptyMap()
 
+    // uid → email (loaded from users collection once)
+    private var uidToEmail: Map<String, String> = emptyMap()
+
     private var _isHRPortal: Boolean = false
 
     fun setHRPortal(enabled: Boolean) {
@@ -195,6 +198,7 @@ class AdminViewModel : ViewModel() {
                 val nameMap = mutableMapOf<String, String>()
                 val designationMap = mutableMapOf<String, String>()
                 val phoneMap = mutableMapOf<String, String>()
+                val emailMap = mutableMapOf<String, String>()
                 val profilesList = mutableListOf<UserProfile>()
                 try {
                     val usersSnap = db.collection("users").get().await()
@@ -203,11 +207,14 @@ class AdminViewModel : ViewModel() {
                         val des = doc.getString("designation") ?: ""
                         designationMap[uid] = des
 
-                        val name = doc.getString("displayName")?.takeIf { it.isNotBlank() }
-                            ?: doc.getString("name")?.takeIf { it.isNotBlank() }
+                        val name = doc.getString("name")?.takeIf { it.isNotBlank() }
+                            ?: doc.getString("displayName")?.takeIf { it.isNotBlank() }
                             ?: doc.getString("email")?.substringBefore("@")?.replaceFirstChar { it.uppercase() }
                             ?: continue
                         nameMap[uid] = name
+
+                        val email = doc.getString("email") ?: ""
+                        if (email.isNotBlank()) emailMap[uid] = email
 
                         // Store personal phone number for Call button
                         val phone = doc.getString("phone")?.takeIf { it.isNotBlank() } ?: ""
@@ -216,7 +223,7 @@ class AdminViewModel : ViewModel() {
                         val profile = UserProfile(
                             uid              = uid,
                             name             = doc.getString("name") ?: name,
-                            email            = doc.getString("email") ?: "",
+                            email            = email,
                             phone            = phone,
                             employeeId       = doc.getString("employeeId") ?: "",
                             designation      = des,
@@ -229,6 +236,7 @@ class AdminViewModel : ViewModel() {
                         profilesList.add(profile)
                     }
                     uidToPhone = phoneMap
+                    uidToEmail = emailMap
                     _userProfiles.postValue(profilesList)
                 } catch (e: Exception) { /* fallback — names picked up from RTDB */ }
 
@@ -276,6 +284,7 @@ class AdminViewModel : ViewModel() {
 
                         rtdbCounts = countsMap
                         uidToName  = nameMap
+                        uidToEmail = emailMap
                         rebuildSummaries()
                     }
                     override fun onCancelled(error: DatabaseError) {
@@ -605,6 +614,7 @@ class AdminViewModel : ViewModel() {
             EmployeeSummary(
                 employeeName  = name.replaceFirstChar { it.uppercase() },
                 userId        = uid,
+                email         = uidToEmail[uid] ?: "",
                 totalLeads    = rtdb.total,
                 connected     = rtdb.connected,
                 interested    = rtdb.interested,

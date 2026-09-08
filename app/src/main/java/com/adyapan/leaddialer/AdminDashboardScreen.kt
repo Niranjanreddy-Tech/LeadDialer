@@ -8,6 +8,7 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.TrendingUp
 import androidx.compose.material.icons.filled.*
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
@@ -303,7 +304,7 @@ fun TargetProgressCard(sales: Int, target: Int, expected: Int) {
         ) {
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Icon(
-                    imageVector = Icons.Default.TrendingUp,
+                    imageVector = Icons.AutoMirrored.Filled.TrendingUp,
                     contentDescription = null,
                     tint = Color(0xFFFF6A00),
                     modifier = Modifier.size(18.dp)
@@ -341,7 +342,7 @@ fun TargetProgressCard(sales: Int, target: Int, expected: Int) {
                 }
                 Spacer(modifier = Modifier.height(6.dp))
                 LinearProgressIndicator(
-                    progress = targetProgress,
+                    progress = { targetProgress },
                     modifier = Modifier.fillMaxWidth().height(6.dp).clip(RoundedCornerShape(3.dp)),
                     color = Color(0xFF10B981),
                     trackColor = Color(0xFFE2E8F0)
@@ -359,7 +360,7 @@ fun TargetProgressCard(sales: Int, target: Int, expected: Int) {
                 }
                 Spacer(modifier = Modifier.height(6.dp))
                 LinearProgressIndicator(
-                    progress = expectedProgress,
+                    progress = { expectedProgress },
                     modifier = Modifier.fillMaxWidth().height(6.dp).clip(RoundedCornerShape(3.dp)),
                     color = Color(0xFF3B82F6),
                     trackColor = Color(0xFFE2E8F0)
@@ -580,7 +581,7 @@ fun TopPerformersCard(performers: List<TodayPerformer>) {
                     }
                 }
                 if (index < performers.size - 1) {
-                    Divider(color = Color(0xFFF1F5F9))
+                    HorizontalDivider(color = Color(0xFFF1F5F9))
                 }
             }
         }
@@ -702,7 +703,7 @@ fun PendingLeavesCard(
                         }
                     }
                     if (index < pendingLeaves.size - 1) {
-                        Divider(color = Color(0xFFF1F5F9))
+                        HorizontalDivider(color = Color(0xFFF1F5F9))
                     }
                 }
             }
@@ -752,7 +753,7 @@ fun ManageTlsDialog(
                     }
                 }
 
-                Divider(color = Color(0xFFE2E8F0))
+                HorizontalDivider(color = Color(0xFFE2E8F0))
 
                 // Form
                 Column(
@@ -970,8 +971,12 @@ fun BulkAssignDialog(
 
     var searchQuery by remember { mutableStateOf("") }
     val filteredEmployees = remember(employees, searchQuery) {
-        if (searchQuery.isBlank()) employees
-        else employees.filter { it.employeeName.lowercase().contains(searchQuery.lowercase()) }
+        val q = searchQuery.trim().lowercase()
+        if (q.isBlank()) employees
+        else employees.filter {
+            it.employeeName.lowercase().contains(q) ||
+            it.email.lowercase().contains(q)
+        }
     }
 
     Dialog(onDismissRequest = onDismiss) {
@@ -987,7 +992,7 @@ fun BulkAssignDialog(
                 Text(text = "${tl.name} — Members", fontSize = 15.sp, fontWeight = FontWeight.Bold, color = Color(0xFF1E293B))
                 Text(text = "Checked = assigned to this TL, Unchecked = not in this TL", fontSize = 10.sp, color = Color(0xFF64748B))
 
-                Divider(color = Color(0xFFE2E8F0))
+                HorizontalDivider(color = Color(0xFFE2E8F0))
 
                 if (loading) {
                     Box(modifier = Modifier.weight(1f).fillMaxWidth(), contentAlignment = Alignment.Center) {
@@ -1102,6 +1107,17 @@ fun BroadcastDialog(
     var text by remember { mutableStateOf("") }
     var sending by remember { mutableStateOf(false) }
 
+    // Multi-select language checkboxes
+    val languages = listOf(
+        "all" to "🌐 All (Sabko)",
+        "hi"  to "🇮🇳 हिंदी",
+        "en"  to "🇬🇧 English",
+        "te"  to "🌴 Telugu"
+    )
+    // Default: "all" selected
+    val selectedLangs = remember { mutableStateOf(setOf("all")) }
+    val scope = rememberCoroutineScope()
+
     Dialog(onDismissRequest = onDismiss) {
         Card(
             shape = RoundedCornerShape(20.dp),
@@ -1122,6 +1138,50 @@ fun BroadcastDialog(
                     shape = RoundedCornerShape(8.dp)
                 )
 
+                // Multi-select language checkboxes
+                Text(text = "Send to (ek ya zyada select karo):", fontSize = 12.sp, color = Color(0xFF64748B), fontWeight = FontWeight.Medium)
+                Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                    languages.forEach { (code, label) ->
+                        val isChecked = selectedLangs.value.contains(code)
+                        Row(
+                            verticalAlignment = androidx.compose.ui.Alignment.CenterVertically,
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clickable {
+                                    val current = selectedLangs.value.toMutableSet()
+                                    if (code == "all") {
+                                        // "All" select karne pe baaki sab deselect
+                                        selectedLangs.value = if (current.contains("all")) emptySet() else setOf("all")
+                                    } else {
+                                        // Specific language toggle
+                                        current.remove("all")  // "All" auto-deselect
+                                        if (current.contains(code)) current.remove(code)
+                                        else current.add(code)
+                                        selectedLangs.value = current
+                                    }
+                                }
+                                .padding(vertical = 2.dp)
+                        ) {
+                            Checkbox(
+                                checked = isChecked,
+                                onCheckedChange = { checked ->
+                                    val current = selectedLangs.value.toMutableSet()
+                                    if (code == "all") {
+                                        selectedLangs.value = if (checked) setOf("all") else emptySet()
+                                    } else {
+                                        current.remove("all")
+                                        if (checked) current.add(code) else current.remove(code)
+                                        selectedLangs.value = current
+                                    }
+                                },
+                                colors = CheckboxDefaults.colors(checkedColor = Color(0xFFEF4444))
+                            )
+                            Spacer(modifier = Modifier.width(4.dp))
+                            Text(text = label, fontSize = 13.sp, color = Color(0xFF1E293B))
+                        }
+                    }
+                }
+
                 Row(
                     modifier = Modifier.fillMaxWidth(),
                     horizontalArrangement = Arrangement.End
@@ -1136,22 +1196,37 @@ fun BroadcastDialog(
                                 Toast.makeText(context, "Announcement cannot be empty", Toast.LENGTH_SHORT).show()
                                 return@Button
                             }
+                            if (selectedLangs.value.isEmpty()) {
+                                Toast.makeText(context, "Kam se kam ek language select karo", Toast.LENGTH_SHORT).show()
+                                return@Button
+                            }
                             sending = true
-                            val data = mapOf(
-                                "text" to text.trim(),
-                                "timestamp" to System.currentTimeMillis()
-                            )
-                            FirebaseFirestore.getInstance()
-                                .collection("announcements")
-                                .add(data)
-                                .addOnSuccessListener {
-                                    Toast.makeText(context, "Broadcast sent!", Toast.LENGTH_SHORT).show()
-                                    onDismiss()
-                                }
-                                .addOnFailureListener {
-                                    sending = false
-                                    Toast.makeText(context, "Failed: ${it.message}", Toast.LENGTH_SHORT).show()
-                                }
+                            val now = System.currentTimeMillis()
+                            val langs = selectedLangs.value.toList()
+                            val textTrimmed = text.trim()
+
+                            scope.launch(kotlinx.coroutines.Dispatchers.IO) {
+                                val translations = AnnouncementTranslator.generateTranslations(textTrimmed)
+                                val data = mapOf(
+                                    "text"         to textTrimmed,
+                                    "timestamp"    to now,
+                                    "createdAt"    to now,
+                                    "targetLangs"  to langs,
+                                    "translations" to translations
+                                )
+                                FirebaseFirestore.getInstance()
+                                    .collection("announcements")
+                                    .add(data)
+                                    .addOnSuccessListener {
+                                        sendAnnouncementFcm(context, textTrimmed, selectedLangs.value)
+                                        Toast.makeText(context, "Broadcast sent!", Toast.LENGTH_SHORT).show()
+                                        onDismiss()
+                                    }
+                                    .addOnFailureListener {
+                                        sending = false
+                                        Toast.makeText(context, "Failed: ${it.message}", Toast.LENGTH_SHORT).show()
+                                    }
+                            }
                         },
                         enabled = !sending,
                         colors = ButtonDefaults.buttonColors(containerColor = Color(0xFFEF4444))
@@ -1167,6 +1242,44 @@ fun BroadcastDialog(
         }
     }
 }
+
+
+/**
+ * FCM notification bhejta hai sirf un users ko jinka preferredLanguage selected langs me ho.
+ * selectedLangs contains "all" → sabko, otherwise sirf matching language wale users.
+ */
+private fun sendAnnouncementFcm(context: android.content.Context, message: String, selectedLangs: Set<String>) {
+    val title = "📢 New Announcement"
+    val sendAll = selectedLangs.contains("all")
+    FirebaseFirestore.getInstance()
+        .collection("users")
+        .get()
+        .addOnSuccessListener { snap ->
+            for (doc in snap.documents) {
+                val token = doc.getString("fcmToken") ?: continue
+                if (token.isBlank()) continue
+
+                val userLang = doc.getString("preferredLanguage")
+                    ?: doc.getString("language")
+                    ?: "en"
+
+                val shouldSend = sendAll || selectedLangs.any { it.equals(userLang, ignoreCase = true) }
+                if (shouldSend) {
+                    kotlinx.coroutines.CoroutineScope(kotlinx.coroutines.Dispatchers.IO).launch {
+                        repeat(5) {
+                            GasNotificationSender.sendNotification(context, token, title, message)
+                            kotlinx.coroutines.delay(1000)
+                        }
+                    }
+                }
+            }
+        }
+        .addOnFailureListener { e ->
+            android.util.Log.e("BroadcastDialog", "FCM send failed: ${e.message}")
+        }
+}
+
+
 
 // ── Team Active/Inactive Status Card ─────────────────────────────────────────
 @Composable

@@ -151,7 +151,10 @@ fun DailyInspectionView(
     
     val filteredEmployees = remember(employees, searchQuery, selectedFilter, todayAttendance) {
         var list = if (searchQuery.isBlank()) employees
-        else employees.filter { it.employeeName.contains(searchQuery.trim(), ignoreCase = true) }
+        else employees.filter {
+            it.employeeName.contains(searchQuery.trim(), ignoreCase = true) ||
+            it.email.contains(searchQuery.trim(), ignoreCase = true)
+        }
 
         if (selectedFilter != "All") {
             list = list.filter { emp ->
@@ -266,43 +269,43 @@ fun DailyInspectionView(
                 }
             }
 
-            // Stats Cards Row
+            // Stats Cards Row — compact 2x2 grid
             Column(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .padding(bottom = 16.dp),
-                verticalArrangement = Arrangement.spacedBy(10.dp)
+                    .padding(bottom = 12.dp),
+                verticalArrangement = Arrangement.spacedBy(6.dp)
             ) {
                 Row(
                     modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(10.dp)
+                    horizontalArrangement = Arrangement.spacedBy(6.dp)
                 ) {
                     AttendanceStatCard(
                         title = "Present", count = presentCount, textColor = Color(0xFF10B981),
-                        gradientColors = listOf(Color(0x1A10B981), Color(0x0A10B981)), borderColor = Color(0x4010B981),
+                        borderColor = Color(0x4010B981),
                         modifier = Modifier.weight(1f), selected = selectedFilter == "Present",
                         onClick = { selectedFilter = if (selectedFilter == "Present") "All" else "Present" }
                     )
                     AttendanceStatCard(
                         title = "Late", count = lateCount, textColor = Color(0xFFEA580C),
-                        gradientColors = listOf(Color(0x1AEA580C), Color(0x0AEA580C)), borderColor = Color(0x40EA580C),
+                        borderColor = Color(0x40EA580C),
                         modifier = Modifier.weight(1f), selected = selectedFilter == "Late",
                         onClick = { selectedFilter = if (selectedFilter == "Late") "All" else "Late" }
                     )
                 }
                 Row(
                     modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(10.dp)
+                    horizontalArrangement = Arrangement.spacedBy(6.dp)
                 ) {
                     AttendanceStatCard(
                         title = "Half Day", count = halfDayCount, textColor = Color(0xFF0284C7),
-                        gradientColors = listOf(Color(0x1A0284C7), Color(0x0A0284C7)), borderColor = Color(0x400284C7),
+                        borderColor = Color(0x400284C7),
                         modifier = Modifier.weight(1f), selected = selectedFilter == "Half Day",
                         onClick = { selectedFilter = if (selectedFilter == "Half Day") "All" else "Half Day" }
                     )
                     AttendanceStatCard(
                         title = "Absent", count = absentCount, textColor = Color(0xFFEF4444),
-                        gradientColors = listOf(Color(0x1AEF4444), Color(0x0AEF4444)), borderColor = Color(0x40EF4444),
+                        borderColor = Color(0x40EF4444),
                         modifier = Modifier.weight(1f), selected = selectedFilter == "Absent",
                         onClick = { selectedFilter = if (selectedFilter == "Absent") "All" else "Absent" }
                     )
@@ -813,43 +816,44 @@ fun AttendanceStatCard(
     title: String,
     count: Int,
     textColor: Color,
-    gradientColors: List<Color>,
     borderColor: Color,
     modifier: Modifier = Modifier,
     selected: Boolean = false,
     onClick: () -> Unit = {}
 ) {
-    val finalBorderColor = if (selected) textColor else textColor.copy(alpha = 0.15f)
-    val borderWidth = if (selected) 2.dp else 1.dp
-    val cardBg = if (selected) textColor.copy(alpha = 0.08f) else Color.White
-    
+    val finalBorderColor = if (selected) textColor else textColor.copy(alpha = 0.2f)
+    val borderWidth = if (selected) 1.5.dp else 0.8.dp
+    val cardBg = if (selected) textColor.copy(alpha = 0.07f) else Color.White
+
     val icon = when (title) {
-        "Present" -> Icons.Default.CheckCircle
-        "Late" -> Icons.Default.Schedule
+        "Present", "Approved" -> Icons.Default.CheckCircle
+        "Late", "Pending" -> Icons.Default.Schedule
         "Half Day" -> Icons.Default.DateRange
+        "Total", "Total Leaves" -> Icons.Default.DateRange
         else -> Icons.Default.Cancel
     }
 
     Box(
         modifier = modifier
             .shadow(
-                elevation = if (selected) 8.dp else 2.dp,
-                shape = RoundedCornerShape(16.dp),
+                elevation = if (selected) 4.dp else 1.dp,
+                shape = RoundedCornerShape(12.dp),
                 clip = false
             )
-            .background(cardBg, shape = RoundedCornerShape(16.dp))
-            .border(borderWidth, finalBorderColor, shape = RoundedCornerShape(16.dp))
+            .background(cardBg, shape = RoundedCornerShape(12.dp))
+            .border(borderWidth, finalBorderColor, shape = RoundedCornerShape(12.dp))
             .clickable { onClick() }
-            .padding(12.dp),
+            .padding(horizontal = 10.dp, vertical = 8.dp),
         contentAlignment = Alignment.CenterStart
     ) {
         Row(
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.Start
         ) {
+            // Compact icon circle
             Box(
                 modifier = Modifier
-                    .size(36.dp)
+                    .size(28.dp)
                     .clip(CircleShape)
                     .background(textColor.copy(alpha = 0.12f)),
                 contentAlignment = Alignment.Center
@@ -858,26 +862,26 @@ fun AttendanceStatCard(
                     imageVector = icon,
                     contentDescription = title,
                     tint = textColor,
-                    modifier = Modifier.size(18.dp)
+                    modifier = Modifier.size(14.dp)
                 )
             }
-            
-            Spacer(modifier = Modifier.width(10.dp))
-            
+
+            Spacer(modifier = Modifier.width(8.dp))
+
             Column {
                 Text(
                     text = count.toString(),
-                    fontSize = 20.sp,
-                    fontWeight = FontWeight.Bold,
+                    fontSize = 17.sp,
+                    fontWeight = FontWeight.ExtraBold,
                     fontFamily = NunitoFamily,
                     color = Color(0xFF1E293B)
                 )
                 Text(
                     text = title,
-                    fontSize = 11.sp,
+                    fontSize = 10.sp,
                     fontWeight = FontWeight.SemiBold,
                     fontFamily = NunitoFamily,
-                    color = Color(0xFF64748B)
+                    color = Color(0xFF94A3B8)
                 )
             }
         }

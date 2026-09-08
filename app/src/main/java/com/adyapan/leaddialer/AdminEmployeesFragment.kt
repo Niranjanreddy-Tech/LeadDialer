@@ -120,7 +120,8 @@ class AdminEmployeesFragment : Fragment() {
                 val query = s?.toString()?.trim()?.lowercase() ?: ""
                 val filtered = if (query.isEmpty()) allSummaries
                                else allSummaries.filter {
-                                   it.employeeName.lowercase().contains(query)
+                                   it.employeeName.lowercase().contains(query) ||
+                                   it.email.lowercase().contains(query)
                                }
                 adapter.submitList(filtered)
             }
@@ -169,12 +170,22 @@ class AdminEmployeesFragment : Fragment() {
         val etDesignation = view.findViewById<EditText>(R.id.etManageDesignation)
         val etDepartment  = view.findViewById<EditText>(R.id.etManageDepartment)
         val etManager     = view.findViewById<EditText>(R.id.etManageManager)
-        val etLocation    = view.findViewById<EditText>(R.id.etManageLocation)
+        val spinnerLocation = view.findViewById<Spinner>(R.id.spinnerLocation)
         val tvDateOfJoin  = view.findViewById<TextView>(R.id.tvManageDateOfJoining)
         val tvDateOfBirth = view.findViewById<TextView>(R.id.tvManageDateOfBirth)
         val spinnerTl     = view.findViewById<Spinner>(R.id.spinnerTl)
         val tvManageTls   = view.findViewById<TextView>(R.id.tvManageTls)
         val btnSave       = view.findViewById<Button>(R.id.btnSaveProfile)
+
+        // Location spinner setup
+        val locationOptions = listOf(
+            "-- Any Location (Both Allowed) --",
+            "Main Office",
+            "Sandhya Techno 1"
+        )
+        val locAdapter = ArrayAdapter(requireContext(), android.R.layout.simple_spinner_item, locationOptions)
+        locAdapter.setDropDownViewResource(android.R.layout.simple_spinner_dropdown_item)
+        spinnerLocation.adapter = locAdapter
 
         view.findViewById<TextView>(R.id.tvManageProfileTitle).text = "Manage ${emp.employeeName}"
 
@@ -217,7 +228,15 @@ class AdminEmployeesFragment : Fragment() {
                 etDesignation.setText(existingProfile.designation)
                 etDepartment.setText(existingProfile.department)
                 etManager.setText(existingProfile.reportingManager)
-                etLocation.setText(existingProfile.workLocation)
+
+                val locStr = existingProfile.workLocation.lowercase()
+                val locSel = when {
+                    locStr.contains("office 1") || locStr.contains("main") -> 1
+                    locStr.contains("office 2") || locStr.contains("sandhya") || locStr.contains("techno") -> 2
+                    else -> 0
+                }
+                spinnerLocation.setSelection(locSel)
+
                 if (existingProfile.dateOfJoining.isNotEmpty()) {
                     selectedDoj = existingProfile.dateOfJoining
                     tvDateOfJoin.text = "Date of Joining: $selectedDoj"
@@ -254,6 +273,12 @@ class AdminEmployeesFragment : Fragment() {
         // ── Save ───────────────────────────────────────────────────────────
         btnSave.setOnClickListener {
             lifecycleScope.launch {
+                val selectedLocStr = when (spinnerLocation.selectedItemPosition) {
+                    1 -> "Main Office"
+                    2 -> "Sandhya Techno 1"
+                    else -> ""
+                }
+
                 // Save profile
                 val existingProfile = FirestoreSource.userProfileFlow(emp.userId).firstOrNull()
                 val updatedProfile = UserProfile(
@@ -265,7 +290,7 @@ class AdminEmployeesFragment : Fragment() {
                     designation      = etDesignation.text.toString().trim(),
                     department       = etDepartment.text.toString().trim(),
                     reportingManager = etManager.text.toString().trim(),
-                    workLocation     = etLocation.text.toString().trim(),
+                    workLocation     = selectedLocStr,
                     dateOfJoining    = selectedDoj,
                     dob              = selectedDob
                 )
@@ -380,8 +405,8 @@ class AdminEmployeesFragment : Fragment() {
                         .filter { !adminIds.contains(it.id) }
                         .mapNotNull { doc ->
                             val uid  = doc.id
-                            val name = doc.getString("displayName")?.takeIf { it.isNotBlank() }
-                                ?: doc.getString("name")?.takeIf { it.isNotBlank() }
+                            val name = doc.getString("name")?.takeIf { it.isNotBlank() }
+                                ?: doc.getString("displayName")?.takeIf { it.isNotBlank() }
                                 ?: doc.getString("email")?.substringBefore("@")
                                 ?: return@mapNotNull null
                             EmpItem(name.replaceFirstChar { it.uppercase() }, uid)
@@ -743,7 +768,7 @@ class AdminEmployeesFragment : Fragment() {
                     Toast.makeText(ctx, "Enter a valid number", Toast.LENGTH_SHORT).show()
                     return@setPositiveButton
                 }
-                viewModel.saveAdminTarget(emp.userId, input)
+                viewModel.saveAdminTarget(ctx, emp.userId, input)
                 Toast.makeText(ctx, "Target set: $input for ${emp.employeeName}", Toast.LENGTH_SHORT).show()
             }
             .setNegativeButton("Cancel", null)
