@@ -1,63 +1,228 @@
-const functions = require("firebase-functions");
-const admin = require("firebase-admin");
+const { initializeApp }  = require("firebase-admin/app");
+const { getFirestore }   = require("firebase-admin/firestore");
+const { getMessaging }   = require("firebase-admin/messaging");
+const { getDatabase }    = require("firebase-admin/database");
 
-admin.initializeApp();
+const { onDocumentCreated, onDocumentUpdated, onDocumentWritten } = require("firebase-functions/v2/firestore");
+const { onSchedule }     = require("firebase-functions/v2/scheduler");
+
+initializeApp();
 
 // ─────────────────────────────────────────────────────────────────────────────
-// 1. EXISTING: Send notification when a new chat message arrives
+// Cross-Platform FCM Notification Helpers (Android + iOS APNs)
 // ─────────────────────────────────────────────────────────────────────────────
-exports.sendNotificationOnMessage = functions.firestore
-    .document("messages/{userId}/inbox/{messageId}")
-    .onCreate(async (snapshot, context) => {
+
+/**
+ * Extracts all unique, non-empty FCM tokens from a user document data.
+ * Checks both `fcmToken` (String) and `fcmTokens` (Array of Strings).
+ */
+function extractUserTokens(userDocData) {
+    if (!userDocData) return [];
+    const tokens = [];
+    if (userDocData.fcmToken && typeof userDocData.fcmToken === "string" && userDocData.fcmToken.trim().length > 0) {
+        tokens.push(userDocData.fcmToken.trim());
+    }
+    if (Array.isArray(userDocData.fcmTokens)) {
+        userDocData.fcmTokens.forEach((t) => {
+            if (t && typeof t === "string" && t.trim().length > 0) {
+                tokens.push(t.trim());
+            }
+        });
+    }
+    return Array.from(new Set(tokens));
+}
+
+/**
+ * Builds a cross-platform FCM multicast message with full Android and iOS APNs payloads.
+ */
+function buildMulticastMessage(tokens, title, body, data = {}) {
+    const uniqueTokens = Array.from(new Set(tokens.filter((t) => t && typeof t === "string" && t.trim().length > 0)));
+    return {
+        tokens: uniqueTokens,
+        notification: {
+            title: title,
+            body: body,
+        },
+        data: Object.assign({}, data, {
+            title: String(title),
+            body: String(body),
+        }),
+        android: {
+            priority: "high",
+            notification: {
+                title: title,
+                body: body,
+                sound: "default",
+                channelId: "leaddialer_message_channel",
+                priority: "high",
+                defaultSound: true,
+                defaultVibrateTimings: true,
+            },
+        },
+        apns: {
+            headers: {
+                "apns-priority": "10",
+            },
+            payload: {
+                aps: {
+                    alert: {
+                        title: title,
+                        body: body,
+                    },
+                    sound: "default",
+                    badge: 1,
+                    contentAvailable: true,
+                },
+            },
+        },
+    };
+}
+
+/**
+ * Sends a cross-platform notification to an array of tokens in chunks of 500.
+ */
+async function sendCrossPlatformMulticast(tokens, title, body, data = {}) {
+    const msg = buildMulticastMessage(tokens, title, body, data);
+    if (msg.tokens.length === 0) {
+        console.log("sendCrossPlatformMulticast: No valid tokens provided.");
+        return { successCount: 0, failureCount: 0 };
+    }
+
+    let totalSuccess = 0;
+    let totalFailure = 0;
+    const CHUNK_SIZE = 500;
+
+    for (let i = 0; i < msg.tokens.length; i += CHUNK_SIZE) {
+        const chunk = msg.tokens.slice(i, i + CHUNK_SIZE);
+        const chunkMsg = Object.assign({}, msg, { tokens: chunk });
         try {
-            const messageData = snapshot.data();
-            const userId = context.params.userId;
+            const resp = await getMessaging().sendEachForMulticast(chunkMsg);
+            totalSuccess += resp.successCount;
+            totalFailure += resp.failureCount;
+        } catch (e) {
+            console.error("sendCrossPlatformMulticast chunk error:", e);
+        }
+    }
+    console.log(`sendCrossPlatformMulticast [${title}]: ${totalSuccess} sent, ${totalFailure} failed.`);
+    return { successCount: totalSuccess, failureCount: totalFailure };
+}
 
-            const userDoc = await admin.firestore()
-                .collection("users")
-                .doc(userId)
-                .get();
-
-            if (!userDoc.exists) {
-                console.log("User not found:", userId);
-                return null;
-            }
-
-            const token = userDoc.data().fcmToken;
-            if (!token) {
-                console.log("FCM token missing for user:", userId);
-                return null;
-            }
-
-            const payload = {
-                notification: {
-                    title: "New Message",
-                    body: messageData.text || "You received a new message",
+/**
+ * Sends a cross-platform notification to a topic (e.g. "all_employees").
+ */
+async function sendCrossPlatformTopic(topic, title, body, data = {}) {
+    const message = {
+        topic: topic,
+        notification: { title, body },
+        data: Object.assign({}, data, { title: String(title), body: String(body) }),
+        android: {
+            priority: "high",
+            notification: {
+                title,
+                body,
+                sound: "default",
+                channelId: "leaddialer_message_channel",
+                priority: "high",
+                defaultSound: true,
+                defaultVibrateTimings: true,
+            },
+        },
+        apns: {
+            headers: { "apns-priority": "10" },
+            payload: {
+                aps: {
+                    alert: { title, body },
+                    sound: "default",
+                    badge: 1,
+                    contentAvailable: true,
                 },
-                data: {
-                    title: "New Message",
-                    body: messageData.text || "",
-                },
-            };
+            },
+        },
+    };
+    try {
+        await getMessaging().send(message);
+        console.log(`Topic message sent to ${topic}: ${title}`);
+    } catch (e) {
+        console.error(`Topic message error for ${topic}:`, e);
+    }
+}
 
-            await admin.messaging().sendToDevice(token, payload);
+/**
+ * Fetches all active employee tokens across the entire users collection.
+ */
+async function getAllEmployeeTokens() {
+    const snap = await getFirestore().collection("users").get();
+    const allTokens = [];
+    snap.docs.forEach((d) => {
+        allTokens.push(...extractUserTokens(d.data()));
+    });
+    return Array.from(new Set(allTokens));
+}
+
+/**
+ * Fetches all admin and HR tokens.
+ */
+async function getAdminAndHrTokens() {
+    const firestore = getFirestore();
+    const adminSnap = await firestore.collection("admins").get();
+    const adminUids = new Set(adminSnap.docs.map((d) => d.id));
+
+    const usersSnap = await firestore.collection("users").get();
+    const tokens = [];
+
+    usersSnap.docs.forEach((doc) => {
+        const data = doc.data();
+        const role = (data.role || "").toLowerCase();
+        if (adminUids.has(doc.id) || role === "admin" || role === "hr") {
+            tokens.push(...extractUserTokens(data));
+        }
+    });
+
+    return Array.from(new Set(tokens));
+}
+
+// ─────────────────────────────────────────────────────────────────────────────
+// 1. Send notification when a new chat message arrives
+// ─────────────────────────────────────────────────────────────────────────────
+exports.sendNotificationOnMessage = onDocumentCreated(
+    "messages/{userId}/inbox/{messageId}",
+    async (event) => {
+        try {
+            const messageData = event.data.data();
+            const userId      = event.params.userId;
+
+            const userDoc = await getFirestore().collection("users").doc(userId).get();
+            if (!userDoc.exists) return null;
+
+            const tokens = extractUserTokens(userDoc.data());
+            if (tokens.length === 0) return null;
+
+            const title = "New Message";
+            const body = messageData.text || "You received a new message";
+
+            await sendCrossPlatformMulticast(tokens, title, body, {
+                type: "CHAT_MESSAGE",
+                messageId: event.params.messageId,
+                userId: userId,
+            });
             console.log("Chat notification sent to:", userId);
             return null;
         } catch (error) {
             console.error("sendNotificationOnMessage ERROR:", error);
             return null;
         }
-    });
+    }
+);
 
 // ─────────────────────────────────────────────────────────────────────────────
-// 2. NEW: Send notification to ALL admins when employee applies for leave
-//    Trigger: New document created in "leaveRequests" collection
+// 2. Send notification to ALL admins when employee applies for leave
 // ─────────────────────────────────────────────────────────────────────────────
-exports.sendNotificationOnLeaveApply = functions.firestore
-    .document("leaveRequests/{leaveId}")
-    .onCreate(async (snapshot, context) => {
+exports.sendNotificationOnLeaveApply = onDocumentCreated(
+    "leaveRequests/{leaveId}",
+    async (event) => {
         try {
-            const leave = snapshot.data();
+            const leave        = event.data.data();
+            const leaveId      = event.params.leaveId;
 
             const employeeName = leave.employeeName || "An employee";
             const leaveType    = leave.leaveType    || "leave";
@@ -65,110 +230,44 @@ exports.sendNotificationOnLeaveApply = functions.firestore
             const toDate       = leave.toDate       || "";
             const subject      = leave.subject      || "Leave Request";
 
-            const notifTitle = "New Leave Request";
-            const notifBody  = employeeName + " applied for " + leaveType +
-                               " from " + fromDate + " to " + toDate +
-                               ". Subject: " + subject;
+            const notifTitle = "🗓️ New Leave Request";
+            const notifBody  = `${employeeName} applied for ${leaveType} (${fromDate} to ${toDate}). Subject: ${subject}`;
 
-            console.log("Leave applied by:", employeeName, "| Fetching admin list...");
-
-            // Step 1: Get all admin UIDs from "admins" collection
-            const adminsSnap = await admin.firestore()
-                .collection("admins")
-                .get();
-
-            if (adminsSnap.empty) {
-                console.log("No admins found in admins collection.");
+            const adminTokens = await getAdminAndHrTokens();
+            if (adminTokens.length === 0) {
+                console.log("No valid admin tokens found.");
                 return null;
             }
 
-            const adminUids = adminsSnap.docs.map(function(doc) { return doc.id; });
-            console.log("Found " + adminUids.length + " admin(s):", adminUids);
-
-            // Step 2: Fetch FCM tokens for all admins
-            const tokenPromises = adminUids.map(function(uid) {
-                return admin.firestore().collection("users").doc(uid).get();
+            await sendCrossPlatformMulticast(adminTokens, notifTitle, notifBody, {
+                type: "LEAVE_REQUEST",
+                leaveId: leaveId,
+                employeeName: employeeName,
+                leaveType: leaveType,
+                fromDate: fromDate,
+                toDate: toDate,
+                subject: subject,
             });
-            const adminUserDocs = await Promise.all(tokenPromises);
-
-            const validTokens = [];
-            adminUserDocs.forEach(function(doc, i) {
-                if (!doc.exists) {
-                    console.warn("Admin user doc not found for uid: " + adminUids[i]);
-                    return;
-                }
-                const token = doc.data().fcmToken;
-                if (token && token.trim() !== "") {
-                    validTokens.push(token);
-                    console.log("Token found for admin " + adminUids[i]);
-                } else {
-                    console.warn("FCM token missing for admin: " + adminUids[i]);
-                }
-            });
-
-            if (validTokens.length === 0) {
-                console.log("No valid FCM tokens found. Notification skipped.");
-                return null;
-            }
-
-            console.log("Sending notification to " + validTokens.length + " admin device(s)...");
-
-            // Step 3: Send FCM multicast to all admin devices
-            const message = {
-                tokens: validTokens,
-                notification: {
-                    title: notifTitle,
-                    body: notifBody,
-                },
-                data: {
-                    type: "LEAVE_REQUEST",
-                    leaveId: context.params.leaveId,
-                    employeeName: employeeName,
-                    leaveType: leaveType,
-                    fromDate: fromDate,
-                    toDate: toDate,
-                    subject: subject,
-                },
-                android: {
-                    priority: "high",
-                    notification: {
-                        sound: "default",
-                        clickAction: "OPEN_LEAVE_REQUESTS",
-                    },
-                },
-            };
-
-            const response = await admin.messaging().sendEachForMulticast(message);
-            console.log("Leave notification result: " + response.successCount + " success, " + response.failureCount + " failure(s).");
-
-            response.responses.forEach(function(resp, idx) {
-                if (!resp.success) {
-                    console.error("Failed to send to token index " + idx + ":", resp.error.message);
-                }
-            });
-
             return null;
         } catch (error) {
             console.error("sendNotificationOnLeaveApply ERROR:", error);
             return null;
         }
-    });
+    }
+);
 
 // ─────────────────────────────────────────────────────────────────────────────
-// 3. NEW: Notify employee when admin updates leave status (Approved / Rejected)
-//    Trigger: status field updated in existing leaveRequests document
+// 3. Notify employee when admin updates leave status (Approved / Rejected)
 // ─────────────────────────────────────────────────────────────────────────────
-exports.sendNotificationOnLeaveStatusUpdate = functions.firestore
-    .document("leaveRequests/{leaveId}")
-    .onUpdate(async (change, context) => {
+exports.sendNotificationOnLeaveStatusUpdate = onDocumentUpdated(
+    "leaveRequests/{leaveId}",
+    async (event) => {
         try {
-            const before = change.before.data();
-            const after  = change.after.data();
+            const before  = event.data.before.data();
+            const after   = event.data.after.data();
+            const leaveId = event.params.leaveId;
 
-            // Only proceed if status has actually changed
-            if (before.status === after.status) {
-                return null;
-            }
+            if (before.status === after.status) return null;
 
             const newStatus       = after.status;
             const employeeUid     = after.uid;
@@ -176,7 +275,7 @@ exports.sendNotificationOnLeaveStatusUpdate = functions.firestore
             const rejectionReason = after.rejectionReason || "";
 
             if (!employeeUid) {
-                console.log("No employee UID found in leave document.");
+                console.log("No employee UID in leave document.");
                 return null;
             }
 
@@ -184,109 +283,73 @@ exports.sendNotificationOnLeaveStatusUpdate = functions.firestore
             let notifBody  = "";
 
             if (newStatus === "Approved") {
-                notifTitle = "Leave Approved";
-                notifBody  = "Your " + leaveType + " request has been approved.";
+                notifTitle = "✅ Leave Approved";
+                notifBody  = `Your ${leaveType} request has been approved.`;
             } else if (newStatus === "Rejected") {
-                notifTitle = "Leave Rejected";
+                notifTitle = "❌ Leave Rejected";
                 notifBody  = rejectionReason
-                    ? "Your " + leaveType + " request was rejected. Reason: " + rejectionReason
-                    : "Your " + leaveType + " request has been rejected.";
+                    ? `Your ${leaveType} request was rejected. Reason: ${rejectionReason}`
+                    : `Your ${leaveType} request has been rejected.`;
             } else {
                 return null;
             }
 
-            console.log("Leave status changed to " + newStatus + " for employee: " + employeeUid);
-
-            // Fetch employee FCM token
-            const userDoc = await admin.firestore()
-                .collection("users")
-                .doc(employeeUid)
-                .get();
-
+            const userDoc = await getFirestore().collection("users").doc(employeeUid).get();
             if (!userDoc.exists) {
-                console.log("Employee user doc not found:", employeeUid);
+                console.log("Employee doc not found:", employeeUid);
                 return null;
             }
 
-            const token = userDoc.data().fcmToken;
-            if (!token || token.trim() === "") {
-                console.log("Employee FCM token missing for:", employeeUid);
+            const tokens = extractUserTokens(userDoc.data());
+            if (tokens.length === 0) {
+                console.log("Employee FCM tokens missing:", employeeUid);
                 return null;
             }
 
-            // Send notification to employee device
-            const message = {
-                token: token,
-                notification: {
-                    title: notifTitle,
-                    body: notifBody,
-                },
-                data: {
-                    type: "LEAVE_STATUS_UPDATE",
-                    leaveId: context.params.leaveId,
-                    status: newStatus,
-                    reason: rejectionReason,
-                },
-                android: {
-                    priority: "high",
-                    notification: {
-                        sound: "default",
-                        clickAction: "OPEN_MY_LEAVES",
-                    },
-                },
-            };
-
-            await admin.messaging().send(message);
-            console.log("Leave status notification sent to employee: " + employeeUid);
-
+            await sendCrossPlatformMulticast(tokens, notifTitle, notifBody, {
+                type: "LEAVE_STATUS_UPDATE",
+                leaveId: leaveId,
+                status: newStatus,
+                reason: rejectionReason,
+            });
+            console.log(`Leave status notification sent to employee: ${employeeUid} (${newStatus})`);
+            return null;
+        } catch (error) {
             console.error("sendNotificationOnLeaveStatusUpdate ERROR:", error);
             return null;
         }
-    });
+    }
+);
 
 // ─────────────────────────────────────────────────────────────────────────────
 // 4. COST SAVER: Archive leads older than 7 days from RTDB → Firestore
-//    Runs every day at midnight IST (18:30 UTC)
-//
-//  Why this saves money:
-//  - RTDB charges per GB downloaded on EVERY admin open
-//  - Firestore charges per READ only when data is accessed
-//  - Old called leads are rarely needed → Firestore is 10x cheaper for them
-//
-//  What gets archived:
-//  - Leads where calledAt > 0 AND calledAt < 7 days ago  (already called once)
-//  - Pending leads (calledAt = 0) are KEPT in RTDB so employees can call them
+//    Runs every Sunday at 00:00 IST (18:30 UTC)
 // ─────────────────────────────────────────────────────────────────────────────
-exports.archiveOldLeads = functions.pubsub
-    .schedule("30 18 * * 0")   // 18:30 UTC Sunday = 00:00 IST Monday (weekly)
-    .timeZone("Asia/Kolkata")
-    .onRun(async (context) => {
-        const db        = admin.database();
-        const firestore = admin.firestore();
+exports.archiveOldLeads = onSchedule(
+    { schedule: "30 18 * * 0", timeZone: "Asia/Kolkata" },
+    async (_event) => {
+        const db        = getDatabase();
+        const firestore = getFirestore();
         const ONE_WEEK  = 7 * 24 * 60 * 60 * 1000;
         const cutoff    = Date.now() - ONE_WEEK;
 
         console.log("archiveOldLeads: starting. Cutoff =", new Date(cutoff).toISOString());
 
-        // 1. Read all RTDB leads
         const snapshot = await db.ref("rtdb_leads").once("value");
         if (!snapshot.exists()) {
             console.log("archiveOldLeads: rtdb_leads is empty. Nothing to do.");
-            return null;
+            return;
         }
 
         const toArchive   = [];
         const rtdbDeletes = {};
 
-        snapshot.forEach(function(userNode) {
+        snapshot.forEach((userNode) => {
             const uid = userNode.key;
-            userNode.forEach(function(leadNode) {
+            userNode.forEach((leadNode) => {
                 const leadId   = leadNode.key;
                 const lead     = leadNode.val();
                 const calledAt = (lead && lead.calledAt) ? Number(lead.calledAt) : 0;
-
-                // Archive only leads that were called AND are older than 7 days
-                // Never archive pending leads (calledAt=0) — employee still needs them
                 if (calledAt > 0 && calledAt < cutoff) {
                     toArchive.push({ uid, leadId, lead: Object.assign({}, lead, { userId: uid }) });
                     rtdbDeletes["rtdb_leads/" + uid + "/" + leadId] = null;
@@ -296,34 +359,31 @@ exports.archiveOldLeads = functions.pubsub
 
         if (toArchive.length === 0) {
             console.log("archiveOldLeads: no leads older than 7 days. Done.");
-            return null;
+            return;
         }
 
         console.log("archiveOldLeads: archiving " + toArchive.length + " leads...");
 
-        // 2. Write to Firestore archived_leads in batches of 400
         const archivedAt = Date.now();
         const BATCH_SIZE = 400;
 
         for (let i = 0; i < toArchive.length; i += BATCH_SIZE) {
             const chunk = toArchive.slice(i, i + BATCH_SIZE);
             const batch = firestore.batch();
-            chunk.forEach(function(item) {
+            chunk.forEach((item) => {
                 const ref = firestore.collection("archived_leads").doc(item.leadId);
-                batch.set(ref, Object.assign({}, item.lead, { archivedAt: archivedAt }));
+                batch.set(ref, Object.assign({}, item.lead, { archivedAt }));
             });
             await batch.commit();
             console.log("archiveOldLeads: batch " + Math.ceil((i + 1) / BATCH_SIZE) + " committed.");
         }
 
-        // 3. Delete archived leads from RTDB atomically
         if (Object.keys(rtdbDeletes).length > 0) {
             await db.ref().update(rtdbDeletes);
             console.log("archiveOldLeads: removed " + Object.keys(rtdbDeletes).length + " leads from RTDB.");
         }
 
-        // 4. Recalculate rtdb_counters for all affected users
-        const affectedUids = [...new Set(toArchive.map(function(x) { return x.uid; }))];
+        const affectedUids   = [...new Set(toArchive.map((x) => x.uid))];
         const counterUpdates = {};
 
         for (const uid of affectedUids) {
@@ -331,7 +391,7 @@ exports.archiveOldLeads = functions.pubsub
             let total = 0, connected = 0, interested = 0, pending = 0;
 
             if (remainingSnap.exists()) {
-                remainingSnap.forEach(function(leadNode) {
+                remainingSnap.forEach((leadNode) => {
                     const m      = leadNode.val();
                     const status = (m && m.status) ? m.status : "";
                     const called = (m && m.calledAt) ? Number(m.calledAt) : 0;
@@ -357,50 +417,171 @@ exports.archiveOldLeads = functions.pubsub
             console.log("archiveOldLeads: counters refreshed for " + affectedUids.length + " employees.");
         }
 
-        console.log("archiveOldLeads: DONE. Archived=" + toArchive.length + " | Employees=" + affectedUids.length);
-
-        // ── Step 5: Delete leads older than 30 days from Firestore archived_leads ──
-        // After 30 days data is truly stale — no one needs it. Delete to keep storage free.
+        // Cleanup: Delete from Firestore archived_leads older than 30 days
         try {
-            const THIRTY_DAYS = 30 * 24 * 60 * 60 * 1000;
+            const THIRTY_DAYS     = 30 * 24 * 60 * 60 * 1000;
             const firestoreCutoff = Date.now() - THIRTY_DAYS;
-
-            console.log("archiveOldLeads: cleaning Firestore leads older than 30 days...");
-
-            const oldSnap = await firestore
+            let snap = await firestore
                 .collection("archived_leads")
                 .where("archivedAt", "<", firestoreCutoff)
                 .limit(400)
                 .get();
 
-            if (!oldSnap.empty) {
-                // Delete in batches of 400
-                let totalDeleted = 0;
-                let snap = oldSnap;
-
-                while (!snap.empty) {
-                    const batch = firestore.batch();
-                    snap.docs.forEach(function(doc) { batch.delete(doc.ref); });
-                    await batch.commit();
-                    totalDeleted += snap.size;
-                    console.log("archiveOldLeads: deleted " + totalDeleted + " old Firestore leads so far...");
-
-                    // Get next batch
-                    if (snap.size < 400) break;
-                    snap = await firestore
-                        .collection("archived_leads")
-                        .where("archivedAt", "<", firestoreCutoff)
-                        .limit(400)
-                        .get();
-                }
-
-                console.log("archiveOldLeads: Firestore cleanup DONE. Deleted " + totalDeleted + " leads older than 30 days.");
-            } else {
-                console.log("archiveOldLeads: no Firestore leads older than 30 days. Nothing to delete.");
+            let totalDeleted = 0;
+            while (!snap.empty) {
+                const batch = firestore.batch();
+                snap.docs.forEach((doc) => batch.delete(doc.ref));
+                await batch.commit();
+                totalDeleted += snap.size;
+                if (snap.size < 400) break;
+                snap = await firestore
+                    .collection("archived_leads")
+                    .where("archivedAt", "<", firestoreCutoff)
+                    .limit(400)
+                    .get();
             }
+            console.log("archiveOldLeads: Firestore cleanup done. Deleted " + totalDeleted + " old leads.");
         } catch (e) {
             console.error("archiveOldLeads: Firestore cleanup error:", e.message);
         }
 
-        return null;
-    });
+        console.log("archiveOldLeads: DONE. Archived=" + toArchive.length + " | Employees=" + affectedUids.length);
+    }
+);
+
+// ─────────────────────────────────────────────────────────────────────────────
+// 5. Send FCM notification when admin publishes an announcement
+//    Supports announcements from both Flutter and Android
+//    Sends to both Android and iOS APNs directly
+// ─────────────────────────────────────────────────────────────────────────────
+exports.sendAnnouncementNotification = onDocumentCreated(
+    "announcements/{announcementId}",
+    async (event) => {
+        try {
+            const data           = event.data.data();
+            const announcementId = event.params.announcementId;
+
+            const text = (data.text || data.description || data.message || "").trim();
+            if (!text) {
+                console.log("sendAnnouncementNotification: empty text, skipping.");
+                return null;
+            }
+
+            const rawTitle = (data.title || "").trim();
+            const title    = rawTitle ? `📢 ${rawTitle}` : "📢 Announcement";
+
+            // 1. Multicast to all employee device tokens directly
+            const allTokens = await getAllEmployeeTokens();
+            await sendCrossPlatformMulticast(allTokens, title, text, {
+                type: "announcement",
+                announcementId: announcementId,
+                title: title,
+                text: text,
+            });
+
+            // 2. Also send to topic all_employees
+            await sendCrossPlatformTopic("all_employees", title, text, {
+                type: "announcement",
+                announcementId: announcementId,
+                title: title,
+                text: text,
+            });
+
+            console.log(`Announcement notification broadcasted for ID: ${announcementId}`);
+            return null;
+        } catch (error) {
+            console.error("sendAnnouncementNotification ERROR:", error);
+            return null;
+        }
+    }
+);
+
+// ─────────────────────────────────────────────────────────────────────────────
+// 6. Notify specific employee when admin assigns a target
+//    Fires on users/{userId} when adminTarget is updated
+// ─────────────────────────────────────────────────────────────────────────────
+exports.sendNotificationOnTargetSet = onDocumentUpdated(
+    "users/{userId}",
+    async (event) => {
+        try {
+            const before = event.data.before.data();
+            const after  = event.data.after.data();
+            const userId = event.params.userId;
+
+            const oldTarget = Number(before.adminTarget || 0);
+            const newTarget = Number(after.adminTarget || 0);
+
+            // Only notify if target changed to a positive number
+            if (newTarget <= 0 || oldTarget === newTarget) {
+                return null;
+            }
+
+            const tokens = extractUserTokens(after);
+            if (tokens.length === 0) {
+                console.log(`No tokens for user ${userId} to send target notification.`);
+                return null;
+            }
+
+            const title = "🎯 Target Assigned";
+            const body  = `Admin has assigned you a target of ${newTarget} leads for today.`;
+
+            await sendCrossPlatformMulticast(tokens, title, body, {
+                type: "TARGET_ASSIGNED",
+                userId: userId,
+                target: String(newTarget),
+            });
+            console.log(`Target notification sent to user ${userId} (${newTarget})`);
+            return null;
+        } catch (error) {
+            console.error("sendNotificationOnTargetSet ERROR:", error);
+            return null;
+        }
+    }
+);
+
+// ─────────────────────────────────────────────────────────────────────────────
+// 7. Broadcast notification to all employees when Thought of the Day is published
+//    Fires on settings/thoughtOfTheDay
+// ─────────────────────────────────────────────────────────────────────────────
+exports.sendNotificationOnThoughtOfTheDay = onDocumentWritten(
+    "settings/thoughtOfTheDay",
+    async (event) => {
+        try {
+            if (!event.data.after.exists) return null;
+            const before = event.data.before.exists ? event.data.before.data() : {};
+            const after  = event.data.after.data();
+
+            const newText = (after.text || "").trim();
+            const oldText = (before.text || "").trim();
+            const author  = (after.author || "Adyapan Team").trim();
+
+            if (!newText || newText === oldText) {
+                return null;
+            }
+
+            const title = "💡 Thought of the Day";
+            const body  = `"${newText}" — ${author}`;
+
+            // 1. Multicast to all employee device tokens directly
+            const allTokens = await getAllEmployeeTokens();
+            await sendCrossPlatformMulticast(allTokens, title, body, {
+                type: "THOUGHT_OF_THE_DAY",
+                text: newText,
+                author: author,
+            });
+
+            // 2. Also send to topic all_employees
+            await sendCrossPlatformTopic("all_employees", title, body, {
+                type: "THOUGHT_OF_THE_DAY",
+                text: newText,
+                author: author,
+            });
+
+            console.log("Thought of the day notification broadcasted.");
+            return null;
+        } catch (error) {
+            console.error("sendNotificationOnThoughtOfTheDay ERROR:", error);
+            return null;
+        }
+    }
+);

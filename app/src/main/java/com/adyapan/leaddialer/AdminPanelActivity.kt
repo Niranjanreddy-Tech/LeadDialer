@@ -54,31 +54,37 @@ class AdminPanelActivity : AppCompatActivity() {
         }
 
         window.addFlags(WindowManager.LayoutParams.FLAG_DRAWS_SYSTEM_BAR_BACKGROUNDS)
-        window.statusBarColor = android.graphics.Color.parseColor("#FF6A00")
+        @Suppress("DEPRECATION")
+        window.statusBarColor = android.graphics.Color.parseColor("#FFFFFF")
         androidx.core.view.WindowCompat.getInsetsController(window, window.decorView)
-            .isAppearanceLightStatusBars = false
+            .isAppearanceLightStatusBars = true
 
         setContentView(R.layout.activity_admin_panel)
 
         // ── Drawer & Navigation Setup ──────────────────────────────────
         val drawerLayout = findViewById<DrawerLayout>(R.id.adminDrawerLayout)
+        drawerLayout?.setStatusBarBackgroundColor(android.graphics.Color.WHITE)
         val navView = findViewById<NavigationView>(R.id.adminNavView)
 
-        findViewById<android.widget.ImageButton>(R.id.btnAdminMenu).setOnClickListener {
-            drawerLayout.openDrawer(GravityCompat.START)
+        findViewById<android.widget.ImageButton>(R.id.btnAdminMenu)?.setOnClickListener {
+            drawerLayout?.openDrawer(GravityCompat.START)
+        }
+
+        findViewById<android.view.View>(R.id.btnThoughtOfDay)?.setOnClickListener {
+            showThoughtOfDayDialog()
         }
 
         // Admin logout moved to navAdminLogout in the drawer navigation menu
 
         // ── FAB: upload leads (only on Employees tab) ─────────────────
         val fab = findViewById<FloatingActionButton>(R.id.fabAdminUpload)
-        fab.setOnClickListener { filePickerLauncher.launch("*/*") }
+        fab?.setOnClickListener { filePickerLauncher.launch("*/*") }
 
         // Initial fragment
         if (savedInstanceState == null) {
             loadFragment(AdminComposeFragment.newInstance("dashboard"), "Dashboard")
-            fab.hide()
-            navView.setCheckedItem(R.id.navAdminDashboard)
+            fab?.hide()
+            navView?.setCheckedItem(R.id.navAdminDashboard)
         }
 
         // Real-time unread badge on Messages item in side drawer
@@ -87,18 +93,14 @@ class AdminPanelActivity : AppCompatActivity() {
             .whereEqualTo("read", false)
             .addSnapshotListener { snap, _ ->
                 val unread = snap?.size() ?: 0
-                val msgItem = navView.menu.findItem(R.id.navAdminMessages)
+                val msgItem = navView?.menu?.findItem(R.id.navAdminMessages)
                 msgItem?.title = if (unread > 0) "Messages ($unread)" else "Messages"
             }
 
-        navView.setNavigationItemSelectedListener { item ->
+        navView?.setNavigationItemSelectedListener { item ->
             when (item.itemId) {
                 R.id.navAdminDashboard -> {
                     loadFragment(AdminComposeFragment.newInstance("dashboard"), "Dashboard")
-                    fab.hide()
-                }
-                R.id.navAdminTeamStatus -> {
-                    loadFragment(TeamStatusFragment(), "Team Status")
                     fab.hide()
                 }
                 R.id.navAdminEmployees -> {
@@ -111,9 +113,8 @@ class AdminPanelActivity : AppCompatActivity() {
                 }
                 R.id.navAdminLeaves -> {
                     loadFragment(AdminLeavesFragment(), "Leaves")
-                    fab.hide()
+                    fab?.hide()
                 }
-
                 R.id.navAdminMessages -> {
                     loadFragment(AdminInboxFragment(), "Messages")
                     fab.hide()
@@ -124,10 +125,6 @@ class AdminPanelActivity : AppCompatActivity() {
                 }
                 R.id.navAdminDocuments -> {
                     loadFragment(AdminComposeFragment.newInstance("documents"), "Documents")
-                    fab.hide()
-                }
-                R.id.navAdminArchivedLeads -> {
-                    loadFragment(AdminComposeFragment.newInstance("archived"), "Archived Leads")
                     fab.hide()
                 }
                 R.id.navAdminAnnouncements -> {
@@ -243,11 +240,12 @@ class AdminPanelActivity : AppCompatActivity() {
     }
 
     private fun assignLeadsToEmployee(userId: String, leads: List<Lead>) {
-        val progressDialog = android.app.ProgressDialog(this).apply {
-            setMessage("Uploading ${leads.size} leads...")
-            setCancelable(false)
-            show()
-        }
+        val progressDialog = AlertDialog.Builder(this)
+            .setTitle("Assigning Leads")
+            .setMessage("Uploading ${leads.size} leads...")
+            .setCancelable(false)
+            .create()
+        progressDialog.show()
 
         lifecycleScope.launch {
             try {
@@ -315,10 +313,15 @@ class AdminPanelActivity : AppCompatActivity() {
                         return@setOnClickListener
                     }
 
+                    val updateMap = hashMapOf<String, Any>(
+                        "text" to text,
+                        "author" to author,
+                        "updatedAt" to com.google.firebase.firestore.FieldValue.serverTimestamp()
+                    )
                     FirebaseFirestore.getInstance()
                         .collection("settings")
                         .document("thoughtOfTheDay")
-                        .set(mapOf("text" to text, "author" to author))
+                        .set(updateMap)
                         .addOnSuccessListener {
                             Toast.makeText(this, "Thought published to all employees!", Toast.LENGTH_SHORT).show()
                             dialog.dismiss()
@@ -334,9 +337,10 @@ class AdminPanelActivity : AppCompatActivity() {
             }
     }
 
+    @Suppress("OVERRIDE_DEPRECATION")
     override fun onBackPressed() {
         val drawerLayout = findViewById<DrawerLayout>(R.id.adminDrawerLayout)
-        if (drawerLayout.isDrawerOpen(GravityCompat.START)) {
+        if (drawerLayout?.isDrawerOpen(GravityCompat.START) == true) {
             drawerLayout.closeDrawer(GravityCompat.START)
         } else if (supportFragmentManager.backStackEntryCount > 0) {
             supportFragmentManager.popBackStack()
@@ -349,6 +353,7 @@ class AdminPanelActivity : AppCompatActivity() {
                 findViewById<FloatingActionButton>(R.id.fabAdminUpload)?.hide()
                 findViewById<NavigationView>(R.id.adminNavView)?.setCheckedItem(R.id.navAdminDashboard)
             } else {
+                @Suppress("DEPRECATION")
                 super.onBackPressed()
             }
         }
