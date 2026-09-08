@@ -3,8 +3,19 @@
     ".read": false,
     ".write": false,
     
+    "rtdb_config": {
+      ".read": "auth != null",
+      ".write": "auth != null && root.child('admins').child(auth.uid).exists()"
+    },
+
+    "gemini_api_key": {
+      ".read": "auth != null",
+      ".write": "auth != null && root.child('admins').child(auth.uid).exists()"
+    },
+    
     "rtdb_leads": {
       "$userId": {
+        ".indexOn": ["status", "salesDone", "updatedAt"],
         ".read": "auth != null && (auth.uid == $userId || root.child('admins').child(auth.uid).exists())",
         ".write": "auth != null && (auth.uid == $userId || root.child('admins').child(auth.uid).exists())",
         "$leadId": {
@@ -31,6 +42,7 @@
     
     "callRecords": {
       "$userId": {
+        ".indexOn": ["calledAt"],
         ".read": "auth != null && (auth.uid == $userId || root.child('admins').child(auth.uid).exists())",
         ".write": "auth != null && (auth.uid == $userId || root.child('admins').child(auth.uid).exists())",
         "$recordId": {
