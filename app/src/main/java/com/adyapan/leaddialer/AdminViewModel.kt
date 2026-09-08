@@ -870,7 +870,7 @@ class AdminViewModel : ViewModel() {
                     FirebaseFirestore.getInstance()
                         .collection("users")
                         .document(userId)
-                        .update("adminTarget", target)
+                        .set(mapOf("adminTarget" to target), com.google.firebase.firestore.SetOptions.merge())
                         .await()
                 } catch (fe: Exception) {
                     android.util.Log.w("AdminVM", "Firestore adminTarget update warning: ${fe.message}")
