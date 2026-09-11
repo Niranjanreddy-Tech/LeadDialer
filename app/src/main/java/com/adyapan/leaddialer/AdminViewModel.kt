@@ -895,22 +895,24 @@ class AdminViewModel : ViewModel() {
                 uidToAdminTarget = updatedTargetMap
                 rebuildSummaries()
 
-                // 3. Personal FCM Notification to this specific employee
+                // 3. Personal FCM Notification to this specific employee (Android + iOS tokens)
                 try {
                     val db = FirebaseFirestore.getInstance()
                     val userDoc = db.collection("users").document(userId).get().await()
-                    val token = userDoc.getString("fcmToken")?.takeIf { it.isNotBlank() }
-                    if (token != null) {
+                    val tokens = mutableSetOf<String>()
+                    userDoc.getString("fcmToken")?.takeIf { it.isNotBlank() }?.let { tokens.add(it.trim()) }
+                    (userDoc.get("fcmTokens") as? List<*>)?.forEach { t ->
+                        (t as? String)?.takeIf { it.isNotBlank() }?.let { tokens.add(it.trim()) }
+                    }
+                    for (token in tokens) {
                         GasNotificationSender.sendNotification(
                             context = context,
                             token   = token,
                             title   = "🎯 Target Assigned",
                             body    = "Admin has assigned you a target of $target leads for today."
                         )
-                        android.util.Log.d("AdminVM", "Personal FCM sent to employee $userId ($token)")
-                    } else {
-                        android.util.Log.w("AdminVM", "No FCM token for employee $userId")
                     }
+                    android.util.Log.d("AdminVM", "Personal FCM sent to employee $userId (${tokens.size} tokens)")
                 } catch (e: Exception) {
                     android.util.Log.e("AdminVM", "Failed to send FCM to $userId: ${e.message}")
                 }

@@ -334,6 +334,49 @@ fun DashboardScreen(
     val adminTarget by viewModel.adminTarget.observeAsState("Not Set")
     var showEditExpectedSalesDialog by remember { mutableStateOf(false) }
 
+    // Live Target Assignment in-app popup
+    var hasInitialTargetLoaded by remember { mutableStateOf(false) }
+    var showTargetAssignedPopup by remember { mutableStateOf(false) }
+    var popupTargetValue by remember { mutableStateOf("") }
+    var lastObservedTarget by remember { mutableStateOf<String?>(null) }
+
+    LaunchedEffect(adminTarget) {
+        if (adminTarget != "Not Set" && adminTarget.isNotBlank()) {
+            if (hasInitialTargetLoaded && lastObservedTarget != null && lastObservedTarget != adminTarget) {
+                popupTargetValue = adminTarget
+                showTargetAssignedPopup = true
+            }
+            lastObservedTarget = adminTarget
+            hasInitialTargetLoaded = true
+        }
+    }
+
+    if (showTargetAssignedPopup) {
+        AlertDialog(
+            onDismissRequest = { showTargetAssignedPopup = false },
+            title = {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Text("🎯 Target Assigned!", fontWeight = FontWeight.Bold, fontSize = 18.sp)
+                }
+            },
+            text = {
+                Text(
+                    "Admin has assigned you a target of $popupTargetValue leads for today. Give it your best shot!",
+                    fontSize = 15.sp,
+                    color = Color(0xFF1E293B)
+                )
+            },
+            confirmButton = {
+                Button(
+                    onClick = { showTargetAssignedPopup = false },
+                    colors = ButtonDefaults.buttonColors(containerColor = Color(0xFF6366F1))
+                ) {
+                    Text("Let's Do It! 🚀", color = Color.White, fontWeight = FontWeight.Bold)
+                }
+            }
+        )
+    }
+
     // Thought of the Day
     var thoughtText by remember { mutableStateOf("Believe you can and you're halfway there.") }
     var thoughtAuthor by remember { mutableStateOf("Theodore Roosevelt") }
