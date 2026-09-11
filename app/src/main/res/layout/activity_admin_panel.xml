@@ -5,7 +5,8 @@
     android:id="@+id/adminDrawerLayout"
     android:layout_width="match_parent"
     android:layout_height="match_parent"
-    android:fitsSystemWindows="true">
+    android:fitsSystemWindows="false"
+    app:statusBarBackground="#FFFFFF">
 
     <!-- Main Content Container -->
     <LinearLayout
@@ -34,7 +35,7 @@
                 android:background="?attr/selectableItemBackgroundBorderless"
                 android:src="@drawable/ic_menu_hamburger"
                 android:layout_marginEnd="12dp"
-                app:tint="#FFFFFF"
+                app:tint="#000000"
                 android:contentDescription="Open Menu"/>
 
             <!-- Title block -->
@@ -49,7 +50,7 @@
                     android:layout_width="wrap_content"
                     android:layout_height="wrap_content"
                     android:text="Admin Panel"
-                    android:textColor="#FFFFFF"
+                    android:textColor="#000000"
                     android:textSize="24sp"
                     android:textStyle="bold"
                     android:fontFamily="@font/poppins"
@@ -59,7 +60,7 @@
                     android:layout_width="wrap_content"
                     android:layout_height="wrap_content"
                     android:text="Control Center"
-                    android:textColor="#CCFFFFFF"
+                    android:textColor="#000000"
                     android:textSize="13sp"
                     android:fontFamily="@font/poppins"
                     android:layout_marginTop="2dp"/>
@@ -72,7 +73,7 @@
                 android:layout_width="wrap_content"
                 android:layout_height="wrap_content"
                 android:text="Thought"
-                android:textColor="#FFFFFF"
+                android:textColor="#000000"
                 android:textSize="13sp"
                 android:textStyle="bold"
                 android:fontFamily="@font/poppins"
@@ -125,7 +126,7 @@
         android:layout_marginTop="12dp"
         android:layout_marginBottom="12dp"
         android:layout_marginStart="10dp"
-        android:background="@drawable/bg_drawer_orange_premium"
+        android:background="@drawable/bg_drawer_admin"
         android:elevation="24dp"
         android:orientation="vertical">
 
@@ -135,7 +136,7 @@
             android:layout_height="0dp"
             android:layout_weight="1"
             android:background="@android:color/transparent"
-            app:headerLayout="@layout/nav_header"
+            app:headerLayout="@layout/nav_header_admin"
             app:menu="@menu/admin_drawer_menu"
             app:itemTextColor="#333333"
             app:itemIconTint="#FF6A00"
@@ -168,9 +169,9 @@
                 android:layout_width="wrap_content"
                 android:layout_height="wrap_content"
                 android:layout_marginTop="2dp"
-                android:text="© 2026 Adyapan School. All Rights Reserved."
+                android:text="© 2026 SR'S ADYAPAN PRIVATE LIMITED. All Rights Reserved."
                 android:textColor="#888888"
-                android:textSize="10sp"
+                android:textSize="9sp"
                 android:fontFamily="@font/poppins"
                 android:alpha="0.7"
                 android:gravity="center"/>

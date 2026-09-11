@@ -91,11 +91,11 @@ class LeadsFragment : Fragment() {
             tabs.forEachIndexed { idx, tab ->
                 if (tab != null) {
                     if (idx == selectedIdx) {
-                        tab.setBackgroundResource(R.drawable.bg_tab_active_purple)
-                        tab.setTextColor(android.graphics.Color.WHITE)
-                    } else {
-                        tab.setBackgroundResource(R.drawable.bg_tab_inactive_white)
+                        tab.setBackgroundResource(R.drawable.bg_filter_chip_selected)
                         tab.setTextColor(0xFF1C1C1E.toInt())
+                    } else {
+                        tab.setBackgroundResource(R.drawable.bg_filter_chip_unselected)
+                        tab.setTextColor(0xFF6C6C70.toInt())
                     }
                 }
             }
@@ -136,9 +136,16 @@ class LeadsFragment : Fragment() {
                 Toast.makeText(requireContext(), msg, Toast.LENGTH_SHORT).show()
 
                 // Background Sync
+                val appCtx = requireContext().applicationContext
                 lifecycleScope.launch {
                     val ok = withContext(Dispatchers.IO) {
-                        FirestoreSource.updateSalesDone(fid, newValue)
+                        val firestoreOk = FirestoreSource.updateSalesDone(fid, newValue)
+                        try {
+                            SheetsSync.syncAllLeads(appCtx, listOf(updated))
+                        } catch (e: Exception) {
+                            Log.e(TAG, "SheetsSync sales update error: ${e.message}")
+                        }
+                        firestoreOk
                     }
                     if (!ok) {
                         Toast.makeText(requireContext(), "Saved locally, but cloud sync failed (check internet)", Toast.LENGTH_LONG).show()
@@ -548,7 +555,12 @@ class LeadsFragment : Fragment() {
     private fun sendWhatsApp(phone: String, message: String) {
         try {
             val clean = phone.filter { it.isDigit() }
-            val fullPhone = if (clean.startsWith("91") && clean.length == 12) clean else "91$clean"
+            val fullPhone = when {
+                clean.length == 10                              -> "91$clean"          // Standard Indian mobile
+                clean.length == 12 && clean.startsWith("91")   -> clean               // Already has +91
+                clean.length == 11 && clean.startsWith("0")    -> "91${clean.drop(1)}"// Landline-style 0XXXXXXXXXX
+                else                                           -> clean               // International / unknown — use as-is
+            }
             val encoded = java.net.URLEncoder.encode(message, "UTF-8")
             val intent = Intent(Intent.ACTION_VIEW).apply {
                 data = Uri.parse("whatsapp://send?phone=$fullPhone&text=$encoded")

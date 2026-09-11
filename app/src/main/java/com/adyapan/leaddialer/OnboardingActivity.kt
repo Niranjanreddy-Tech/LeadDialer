@@ -39,10 +39,12 @@ class OnboardingActivity : AppCompatActivity() {
         }
 
         // Full-screen immersive
+        @Suppress("DEPRECATION")
         window.setFlags(
             WindowManager.LayoutParams.FLAG_FULLSCREEN,
             WindowManager.LayoutParams.FLAG_FULLSCREEN
         )
+        @Suppress("DEPRECATION")
         window.decorView.systemUiVisibility = (
             View.SYSTEM_UI_FLAG_LAYOUT_STABLE
                 or View.SYSTEM_UI_FLAG_LAYOUT_FULLSCREEN
@@ -139,6 +141,7 @@ class OnboardingActivity : AppCompatActivity() {
         showProminentDisclosure {
             pref.edit().putBoolean("firstTime", false).apply()
             startActivity(Intent(this, LoginPage::class.java))
+            @Suppress("DEPRECATION")
             overridePendingTransition(android.R.anim.fade_in, android.R.anim.fade_out)
             finish()
         }

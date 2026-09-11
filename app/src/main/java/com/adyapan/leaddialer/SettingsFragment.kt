@@ -41,16 +41,54 @@ class SettingsFragment : Fragment() {
         val btnLogout        = view.findViewById<Button>(R.id.btnLogout)
         val tvTotalLeads     = view.findViewById<TextView>(R.id.tvSettingsTotalLeads)
         val tvSyncStatus     = view.findViewById<TextView>(R.id.tvSyncStatus)
-        val switchDark       = view.findViewById<SwitchMaterial>(R.id.switchDarkMode)
 
-        // ── Dark Mode Toggle ───────────────────────────────────────────────────
-        switchDark.isChecked = ThemeManager.isDarkMode(requireContext())
-        switchDark.setOnCheckedChangeListener { _, isChecked ->
-            ThemeManager.setDarkMode(requireContext(), isChecked)
-            // Activity recreates automatically when theme changes
+        // ── Language Selector ──────────────────────────────────────────────────
+        val cardLang        = view.findViewById<View>(R.id.cardLanguage)
+        val tvCurrLang      = view.findViewById<TextView>(R.id.tvCurrentLanguage)
+
+        fun updateLangDisplay(code: String) {
+            tvCurrLang?.text = when (code.lowercase()) {
+                "hi" -> "🇮🇳 Hindi (हिंदी)"
+                "te" -> "🌸 Telugu (తెలుగు)"
+                else -> "🇬🇧 English"
+            }
         }
 
+        val appPrefs = requireContext().getSharedPreferences("app_lang_prefs", android.content.Context.MODE_PRIVATE)
+        val savedLang = appPrefs.getString("preferred_lang", "en") ?: "en"
+        updateLangDisplay(savedLang)
 
+        cardLang?.setOnClickListener {
+            val languages = arrayOf("🇮🇳 Hindi (हिंदी)", "🌸 Telugu (తెలుగు)", "🇬🇧 English")
+            val langCodes = arrayOf("hi", "te", "en")
+            val currentCode = appPrefs.getString("preferred_lang", "en") ?: "en"
+            val selectedIndex = langCodes.indexOf(currentCode).coerceAtLeast(0)
+
+            AlertDialog.Builder(requireContext())
+                .setTitle("Select Notification Language")
+                .setSingleChoiceItems(languages, selectedIndex) { dialog, which ->
+                    val chosenCode = langCodes[which]
+                    appPrefs.edit().putString("preferred_lang", chosenCode).apply()
+                    updateLangDisplay(chosenCode)
+
+                    // Update FCM Topics
+                    LanguageNotificationManager.updateFcmTopics(chosenCode)
+
+                    // Update Firestore user document
+                    val uid = FirebaseAuth.getInstance().currentUser?.uid
+                    if (uid != null) {
+                        com.google.firebase.firestore.FirebaseFirestore.getInstance()
+                            .collection("users")
+                            .document(uid)
+                            .update("preferredLanguage", chosenCode)
+                    }
+
+                    Toast.makeText(requireContext(), "Notification language set to ${languages[which]}", Toast.LENGTH_SHORT).show()
+                    dialog.dismiss()
+                }
+                .setNegativeButton("Cancel", null)
+                .show()
+        }
 
         viewModel.totalLeads.observe(viewLifecycleOwner) { count ->
             tvTotalLeads.text = "Total Leads in Database: $count"

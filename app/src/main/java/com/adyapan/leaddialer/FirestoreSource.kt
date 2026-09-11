@@ -1165,13 +1165,14 @@ object FirestoreSource {
     }
 
     fun salesFlow(): Flow<List<SaleRecord>> = callbackFlow {
-        val query = salesCol
-        val registration = query.addSnapshotListener { snapshot, error ->
-            if (error != null) {
-                Log.e(TAG, "salesFlow error: ${error.message}")
-                return@addSnapshotListener
-            }
-            val sales = snapshot?.documents?.mapNotNull { doc ->
+        // COST FIX: Changed from addSnapshotListener (live) to get() (one-time fetch).
+        // The old live listener re-downloaded the entire sales collection on every new sale,
+        // causing unnecessary Firestore reads.
+        // Real-time salesDone COUNTS are already handled by rtdb_counters listener in AdminViewModel.
+        // The sales LIST (for the Sales tab) only needs to be loaded once when the tab is opened.
+        try {
+            val snapshot = salesCol.get().await()
+            val sales = snapshot.documents.mapNotNull { doc ->
                 runCatching {
                     SaleRecord(
                         firestoreId  = doc.id,
@@ -1188,10 +1189,13 @@ object FirestoreSource {
                         salesDone    = doc.getBoolean("salesDone")   ?: true
                     )
                 }.getOrNull()
-            } ?: emptyList()
+            }
             trySend(sales)
+        } catch (e: Exception) {
+            Log.e(TAG, "salesFlow (one-time get) error: ${e.message}")
+            trySend(emptyList())
         }
-        awaitClose { registration.remove() }
+        awaitClose { /* no listener to remove */ }
     }
 
     // ─────────────────────────────────────────────────────────────────────────

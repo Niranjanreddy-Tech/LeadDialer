@@ -10,7 +10,11 @@ import androidx.lifecycle.asLiveData
 import androidx.lifecycle.switchMap
 import androidx.lifecycle.viewModelScope
 import com.google.firebase.auth.FirebaseAuth
+import com.google.firebase.database.DataSnapshot
+import com.google.firebase.database.DatabaseError
 import com.google.firebase.database.FirebaseDatabase
+import com.google.firebase.database.ValueEventListener
+import com.google.firebase.firestore.FirebaseFirestore
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
@@ -210,48 +214,139 @@ class LeadViewModel(application: Application) : AndroidViewModel(application) {
     // which is already in Room DB. No cross-employee sync needed.
     // Firebase reads = 0 during normal operation.
 
-    fun loadTargets() = viewModelScope.launch(Dispatchers.IO) {
-        val uid = FirebaseAuth.getInstance().currentUser?.uid ?: return@launch
-        val dateStr = SimpleDateFormat("dd/MM/yyyy", Locale.getDefault()).format(Date())
-        val dateKey = dateStr.replace("/", "-")
+    private var adminTargetListener: ValueEventListener? = null
+    private var expectedSalesListener: ValueEventListener? = null
+    private var activeTargetUid: String? = null
+    private var activeTargetDateKey: String? = null
 
-        try {
-            val expectedSalesSnapshot = FirebaseDatabase.getInstance()
-                .getReference("expectedSales")
-                .child(uid)
-                .child(dateKey)
-                .get()
-                .await()
-            val sales = (expectedSalesSnapshot.value as? Number)?.toInt() ?: 0
-            expectedSales.postValue(sales)
-        } catch (e: Exception) {
-            Log.e("LeadVM", "Error loading expected sales: ${e.message}")
+    fun loadTargets() {
+        val uid = FirebaseAuth.getInstance().currentUser?.uid ?: return
+        val dateStr = SimpleDateFormat("dd-MM-yyyy", Locale.getDefault()).format(Date())
+
+        if (activeTargetUid == uid && activeTargetDateKey == dateStr && adminTargetListener != null) {
+            return
         }
+        removeTargetListeners()
 
-        try {
-            val adminTargetSnapshot = FirebaseDatabase.getInstance()
-                .getReference("adminTargets")
-                .child(uid)
-                .child("target")
-                .get()
-                .await()
-            val target = (adminTargetSnapshot.value as? Number)?.toInt() ?: 0
-            adminTarget.postValue(if (target > 0) target.toString() else "Not Set")
-        } catch (e: Exception) {
-            Log.e("LeadVM", "Error loading admin target: ${e.message}")
+        activeTargetUid = uid
+        activeTargetDateKey = dateStr
+
+        val rtdb = FirebaseDatabase.getInstance()
+
+        // 1. Real-time Expected Sales (Target Achieved)
+        val expRef = rtdb.getReference("expectedSales").child(uid).child(dateStr)
+        val expListener = object : ValueEventListener {
+            override fun onDataChange(snapshot: DataSnapshot) {
+                val sales = (snapshot.value as? Number)?.toInt() ?: 0
+                expectedSales.postValue(sales)
+            }
+            override fun onCancelled(error: DatabaseError) {
+                Log.e("LeadVM", "Expected sales error: ${error.message}")
+            }
+        }
+        expectedSalesListener = expListener
+        expRef.addValueEventListener(expListener)
+
+        // 2. Real-time Admin Target (adminTargets/{uid}/target)
+        val targetRef = rtdb.getReference("adminTargets").child(uid).child("target")
+        val targetListener = object : ValueEventListener {
+            override fun onDataChange(snapshot: DataSnapshot) {
+                val target = (snapshot.value as? Number)?.toInt() ?: 0
+                adminTarget.postValue(if (target > 0) target.toString() else "Not Set")
+            }
+            override fun onCancelled(error: DatabaseError) {
+                Log.e("LeadVM", "Admin target error: ${error.message}")
+            }
+        }
+        adminTargetListener = targetListener
+        targetRef.addValueEventListener(targetListener)
+    }
+
+    private fun removeTargetListeners() {
+        val uid = activeTargetUid ?: return
+        val dateKey = activeTargetDateKey
+        val rtdb = FirebaseDatabase.getInstance()
+
+        adminTargetListener?.let {
+            try {
+                rtdb.getReference("adminTargets").child(uid).child("target").removeEventListener(it)
+            } catch (_: Exception) {}
+        }
+        adminTargetListener = null
+
+        if (dateKey != null) {
+            expectedSalesListener?.let {
+                try {
+                    rtdb.getReference("expectedSales").child(uid).child(dateKey).removeEventListener(it)
+                } catch (_: Exception) {}
+            }
+            expectedSalesListener = null
         }
     }
 
-    fun updateExpectedSales(newVal: Int) = viewModelScope.launch(Dispatchers.IO) {
-        val dateStr = SimpleDateFormat("dd/MM/yyyy", Locale.getDefault()).format(Date())
-        val success = FirestoreSource.saveExpectedSales(dateStr, newVal)
-        if (success) {
+    fun updateExpectedSales(context: Context, newVal: Int) = viewModelScope.launch(Dispatchers.IO) {
+        val uid = FirebaseAuth.getInstance().currentUser?.uid ?: return@launch
+        val dateStr = SimpleDateFormat("dd-MM-yyyy", Locale.getDefault()).format(Date())
+
+        try {
+            // Save to RTDB (expectedSales/{uid}/{date})
+            FirebaseDatabase.getInstance()
+                .getReference("expectedSales")
+                .child(uid)
+                .child(dateStr)
+                .setValue(newVal)
+                .await()
+
+            FirestoreSource.saveExpectedSales(dateStr, newVal)
             expectedSales.postValue(newVal)
+        } catch (e: Exception) {
+            Log.e("LeadVM", "Failed to save expected sales: ${e.message}")
+        }
+
+        // Send FCM notification to all Admins
+        try {
+            val db = FirebaseFirestore.getInstance()
+            val empDoc = db.collection("users").document(uid).get().await()
+            val employeeName = empDoc.getString("name")
+                ?: FirebaseAuth.getInstance().currentUser?.displayName
+                ?: "Employee"
+
+            val adminUids = mutableSetOf<String>()
+            try {
+                val adminSnap = db.collection("admins").get().await()
+                adminUids.addAll(adminSnap.documents.map { it.id })
+            } catch (_: Exception) {}
+
+            try {
+                val usersAdminSnap = db.collection("users")
+                    .whereEqualTo("designation", "Admin")
+                    .get().await()
+                usersAdminSnap.documents.forEach { adminUids.add(it.id) }
+            } catch (_: Exception) {}
+
+            for (adminUid in adminUids) {
+                if (adminUid == uid) continue
+                try {
+                    val userDoc = db.collection("users").document(adminUid).get().await()
+                    val token = userDoc.getString("fcmToken")?.takeIf { it.isNotBlank() } ?: continue
+                    GasNotificationSender.sendNotification(
+                        context = context,
+                        token = token,
+                        title = "🎯 Target Update: $employeeName",
+                        body = "$employeeName has set achieved target to $newVal leads."
+                    )
+                } catch (e: Exception) {
+                    Log.w("LeadVM", "Error sending notification to admin $adminUid: ${e.message}")
+                }
+            }
+        } catch (e: Exception) {
+            Log.e("LeadVM", "Error in admin notification dispatch: ${e.message}")
         }
     }
 
     override fun onCleared() {
         super.onCleared()
+        removeTargetListeners()
     }
 
 

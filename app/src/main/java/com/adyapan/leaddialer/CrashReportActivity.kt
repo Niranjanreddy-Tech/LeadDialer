@@ -254,7 +254,7 @@ fun CrashReportScreen(
                             .height(50.dp),
                         shape = RoundedCornerShape(12.dp),
                         colors = ButtonDefaults.outlinedButtonColors(contentColor = Color(0xFF38BDF8)),
-                        border = ButtonDefaults.outlinedButtonBorder.copy()
+                        border = ButtonDefaults.outlinedButtonBorder(enabled = true)
                     ) {
                         Text("Open App Permissions", fontWeight = FontWeight.Bold, fontSize = 15.sp)
                     }

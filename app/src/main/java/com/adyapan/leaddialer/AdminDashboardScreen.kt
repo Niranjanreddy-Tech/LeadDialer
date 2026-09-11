@@ -32,23 +32,7 @@ import java.text.SimpleDateFormat
 import java.util.*
 import kotlinx.coroutines.launch
 
-data class TodayPerformer(
-    val employee: EmployeeSummary,
-    val salesCount: Int,
-    val callDuration: Int,
-    val callCount: Int
-)
 
-private fun formatPerformerDuration(seconds: Int): String {
-    val h = seconds / 3600
-    val m = (seconds % 3600) / 60
-    val s = seconds % 60
-    return when {
-        h > 0 -> "${h}h ${m}m"
-        m > 0 -> "${m}m"
-        else -> "${s}s"
-    }
-}
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -89,23 +73,7 @@ fun AdminDashboardScreen(
         leaveRequests.filter { it.status == "Pending" }.sortedByDescending { it.appliedAt }.take(3)
     }
 
-    val topPerformers = remember(employees, todayStats) {
-        employees.map { emp ->
-            val stats = todayStats[emp.userId] ?: TodayStats(0, 0, 0)
-            TodayPerformer(
-                employee = emp,
-                salesCount = stats.salesCount,
-                callDuration = stats.callDuration,
-                callCount = stats.callCount
-            )
-        }.filter { it.salesCount > 0 || it.callCount > 0 }
-            .sortedWith(
-                compareByDescending<TodayPerformer> { it.salesCount }
-                    .thenByDescending { it.callDuration }
-                    .thenByDescending { it.callCount }
-            )
-            .take(3)
-    }
+
 
     var showManageTls by remember { mutableStateOf(false) }
     var showBroadcastDialog by remember { mutableStateOf(false) }
@@ -199,12 +167,6 @@ fun AdminDashboardScreen(
                 )
             }
 
-            // Leaderboard
-            if (topPerformers.isNotEmpty()) {
-                item {
-                    TopPerformersCard(topPerformers)
-                }
-            }
 
 
             // Pending leaves
@@ -311,24 +273,11 @@ fun TargetProgressCard(sales: Int, target: Int, expected: Int) {
                 )
                 Spacer(modifier = Modifier.width(8.dp))
                 Text(
-                    text = "Today's Sales Achievements",
+                    text = "Today's Target & Goals",
                     fontSize = 15.sp,
                     fontWeight = FontWeight.Bold,
                     color = Color(0xFF1E293B)
                 )
-            }
-
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.SpaceBetween
-            ) {
-                Text(
-                    text = "Total Sales Done: $sales",
-                    color = Color(0xFFFF6A00),
-                    fontWeight = FontWeight.Bold,
-                    fontSize = 14.sp
-                )
-                Text(text = "Expected vs Target", color = Color(0xFF64748B), fontSize = 11.sp)
             }
 
             // Target
@@ -515,78 +464,7 @@ fun ActionTile(icon: ImageVector, label: String, color: Color, onClick: () -> Un
     }
 }
 
-@Composable
-fun TopPerformersCard(performers: List<TodayPerformer>) {
-    Card(
-        shape = RoundedCornerShape(16.dp),
-        colors = CardDefaults.cardColors(containerColor = Color.White),
-        modifier = Modifier.shadow(2.dp, RoundedCornerShape(16.dp))
-    ) {
-        Column(
-            modifier = Modifier.padding(16.dp),
-            verticalArrangement = Arrangement.spacedBy(12.dp)
-        ) {
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                Icon(
-                    imageVector = Icons.Default.Leaderboard,
-                    contentDescription = null,
-                    tint = Color(0xFFFF6A00),
-                    modifier = Modifier.size(18.dp)
-                )
-                Spacer(modifier = Modifier.width(6.dp))
-                Text(
-                    text = "Top Performers Today",
-                    fontSize = 14.sp,
-                    fontWeight = FontWeight.Bold,
-                    color = Color(0xFF1E293B)
-                )
-            }
 
-            performers.forEachIndexed { index, performer ->
-                val rankText = "${index + 1}."
-                val emp = performer.employee
-
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    Row(verticalAlignment = Alignment.CenterVertically) {
-                        Text(
-                            text = rankText,
-                            fontSize = 14.sp,
-                            fontWeight = FontWeight.Bold,
-                            color = Color(0xFF64748B),
-                            modifier = Modifier.width(20.dp)
-                        )
-                        Spacer(modifier = Modifier.width(4.dp))
-                        Column {
-                            Text(text = emp.employeeName, fontSize = 13.sp, fontWeight = FontWeight.SemiBold, color = Color(0xFF1E293B))
-                            Text(
-                                text = "TL: ${emp.tlName.ifBlank { "None" }} | Talk time: ${formatPerformerDuration(performer.callDuration)}",
-                                fontSize = 10.sp,
-                                color = Color(0xFF64748B)
-                            )
-                        }
-                    }
-                    Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                        Column(horizontalAlignment = Alignment.End) {
-                            Text(text = performer.salesCount.toString(), fontSize = 13.sp, fontWeight = FontWeight.Bold, color = Color(0xFF10B981))
-                            Text(text = "Sales", fontSize = 9.sp, color = Color(0xFF94A3B8))
-                        }
-                        Column(horizontalAlignment = Alignment.End) {
-                            Text(text = performer.callCount.toString(), fontSize = 13.sp, fontWeight = FontWeight.Bold, color = Color(0xFFFF6A00))
-                            Text(text = "Calls", fontSize = 9.sp, color = Color(0xFF94A3B8))
-                        }
-                    }
-                }
-                if (index < performers.size - 1) {
-                    HorizontalDivider(color = Color(0xFFF1F5F9))
-                }
-            }
-        }
-    }
-}
 
 @Composable
 fun PendingLeavesCard(

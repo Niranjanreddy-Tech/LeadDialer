@@ -318,7 +318,7 @@ fun EmployeeDocumentsScreen(
     )
 
     Column(modifier = Modifier.fillMaxSize().background(Color(0xFFFAF9F6))) {
-        TabRow(
+        PrimaryTabRow(
             selectedTabIndex = selectedTab,
             containerColor = Color.White,
             contentColor = Color(0xFFFF6A00)
@@ -423,7 +423,7 @@ fun EmployeeDocumentsScreen(
                                     readOnly = true,
                                     label = { Text("Gender *") },
                                     trailingIcon = { ExposedDropdownMenuDefaults.TrailingIcon(expanded = genderExpanded) },
-                                    modifier = Modifier.fillMaxWidth().menuAnchor()
+                                    modifier = Modifier.fillMaxWidth().menuAnchor(ExposedDropdownMenuAnchorType.PrimaryNotEditable)
                                 )
                                 ExposedDropdownMenu(
                                     expanded = genderExpanded,

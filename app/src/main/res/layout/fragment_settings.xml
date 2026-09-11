@@ -28,8 +28,10 @@
             android:letterSpacing="0.1"
             android:fontFamily="@font/poppins_semibold"/>
 
+
+        <!-- ── LANGUAGE PREFERENCE CARD ── -->
         <androidx.cardview.widget.CardView
-            android:id="@+id/cardDarkMode"
+            android:id="@+id/cardLanguage"
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
             android:layout_marginStart="16dp"
@@ -37,7 +39,10 @@
             android:layout_marginBottom="24dp"
             app:cardCornerRadius="16dp"
             app:cardBackgroundColor="@color/card_bg"
-            app:cardElevation="3dp">
+            app:cardElevation="3dp"
+            android:foreground="?android:attr/selectableItemBackground"
+            android:clickable="true"
+            android:focusable="true">
 
             <LinearLayout
                 android:layout_width="match_parent"
@@ -55,7 +60,7 @@
                         android:layout_width="wrap_content"
                         android:layout_height="wrap_content"
                         android:layout_gravity="center"
-                        android:text=""
+                        android:text="🌐"
                         android:textSize="18sp"/>
                 </FrameLayout>
 
@@ -69,27 +74,28 @@
                     <TextView
                         android:layout_width="wrap_content"
                         android:layout_height="wrap_content"
-                        android:text="Dark Theme"
+                        android:text="Notification Language"
                         android:fontFamily="@font/poppins"
                         android:textColor="@color/text_primary"
                         android:textSize="15sp"/>
 
                     <TextView
+                        android:id="@+id/tvCurrentLanguage"
                         android:layout_width="wrap_content"
                         android:layout_height="wrap_content"
                         android:layout_marginTop="1dp"
-                        android:text="Comfortable reading at night"
+                        android:text="English"
                         android:fontFamily="@font/poppins"
                         android:textColor="@color/text_secondary"
                         android:textSize="12sp"/>
                 </LinearLayout>
 
-                <com.google.android.material.switchmaterial.SwitchMaterial
-                    android:id="@+id/switchDarkMode"
+                <TextView
                     android:layout_width="wrap_content"
                     android:layout_height="wrap_content"
-                    android:thumbTint="@color/brand_orange"
-                    android:trackTint="#FFD5B0"/>
+                    android:text="❯"
+                    android:textColor="#AABBCC"
+                    android:textSize="16sp"/>
 
             </LinearLayout>
         </androidx.cardview.widget.CardView>
@@ -461,10 +467,10 @@
             android:layout_height="wrap_content"
             android:layout_gravity="center_horizontal"
             android:layout_marginTop="2dp"
-            android:text="© 2026 Adyapan School. All Rights Reserved."
+            android:text="© 2026 SR'S ADYAPAN PRIVATE LIMITED. All Rights Reserved."
             android:fontFamily="@font/poppins"
             android:textColor="@color/text_secondary"
-            android:textSize="11sp"
+            android:textSize="10sp"
             android:alpha="0.4"/>
 
     </LinearLayout>

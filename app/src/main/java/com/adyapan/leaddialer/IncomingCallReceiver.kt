@@ -27,6 +27,7 @@ class IncomingCallReceiver : BroadcastReceiver() {
         if (intent.action != TelephonyManager.ACTION_PHONE_STATE_CHANGED) return
 
         val stateStr       = intent.getStringExtra(TelephonyManager.EXTRA_STATE) ?: return
+        @Suppress("DEPRECATION")
         val incomingNumber = intent.getStringExtra(TelephonyManager.EXTRA_INCOMING_NUMBER) ?: ""
 
         val currentState = when (stateStr) {
@@ -52,10 +53,39 @@ class IncomingCallReceiver : BroadcastReceiver() {
                 // Show lead notification ONLY if this is a true incoming call (no outgoing pending call)
                 if (!isPending || (isPending && isIncomingCall)) {
                     val savedPhone = prefs.getString("call_phone", "")
-                    
+
                     if (incomingNumber.isNotBlank() && savedPhone != incomingNumber) {
-                        // Trigger async database check. If it is a lead, SharedPreferences will be updated inside.
+                        // Number available directly — normal path
                         handleIncomingCall(context, incomingNumber)
+                    } else if (incomingNumber.isBlank()) {
+                        // Android 13+ fix: EXTRA_INCOMING_NUMBER is restricted/empty on API 33+
+                        // when READ_CALL_LOG is denied or telephony withholds it.
+                        // Fallback: wait 800ms for CallLog entry to appear, then read number from there.
+                        Log.d(TAG, "RINGING: EXTRA_INCOMING_NUMBER empty — Android 13+ fallback via CallLog")
+                        LeadDialerApp.applicationScope.launch(Dispatchers.IO) {
+                            kotlinx.coroutines.delay(800L)
+                            // Guard: only proceed if call is still active (not already ended/rejected)
+                            val stillRinging = context
+                                .getSharedPreferences(CallManager.PREF_NAME, Context.MODE_PRIVATE)
+                                .getBoolean("was_ringing", false)
+                            val alreadyOffhook = context
+                                .getSharedPreferences(CallManager.PREF_NAME, Context.MODE_PRIVATE)
+                                .getBoolean("was_offhook", false)
+                            if (!stillRinging && !alreadyOffhook) {
+                                Log.d(TAG, "Android 13+ fallback: call ended before 800ms — skipping")
+                                return@launch
+                            }
+                            val currentSavedPhone = context
+                                .getSharedPreferences(CallManager.PREF_NAME, Context.MODE_PRIVATE)
+                                .getString("call_phone", "") ?: ""
+                            val numberFromLog = getLatestIncomingNumberFromCallLog(context)
+                            if (numberFromLog.isNotBlank() && currentSavedPhone != numberFromLog) {
+                                Log.d(TAG, "Android 13+ fallback: got number from CallLog → $numberFromLog")
+                                handleIncomingCall(context, numberFromLog)
+                            } else {
+                                Log.d(TAG, "Android 13+ fallback: no matching CallLog entry found")
+                            }
+                        }
                     }
                 } else {
                     Log.d(TAG, "RINGING ignored for lead lookup — this is our outgoing call")
@@ -107,6 +137,9 @@ class IncomingCallReceiver : BroadcastReceiver() {
                         val savedPhone     = prefs.getString("call_phone", "") ?: ""
                         val savedStartTime = prefs.getLong("call_start_time", 0L)
                         val savedName      = prefs.getString("call_name", "") ?: ""
+                        val savedOffhook   = prefs.getLong(CallManager.KEY_OFFHOOK_TIME, 0L)
+                        val isIncomingCall = prefs.getBoolean("is_incoming_call", false)
+
                         prefs.edit()
                             .putLong(CallManager.KEY_ACTUAL_END, actualEnd)
                             .putBoolean(CallManager.KEY_CONNECTED, false)
@@ -118,19 +151,27 @@ class IncomingCallReceiver : BroadcastReceiver() {
                         Log.d(TAG, "Outgoing call ended → KEY_ACTUAL_END written, launching popup")
 
                         // Step 1: Show popup IMMEDIATELY (no delay)
-                        CoroutineScope(Dispatchers.IO).launch {
-                            launchCallPopup(context, prefs, actualEnd)
+                        LeadDialerApp.applicationScope.launch(Dispatchers.IO) {
+                            launchCallPopup(
+                                context = context,
+                                phone = savedPhone,
+                                name = savedName,
+                                startTime = savedStartTime,
+                                offhookTime = savedOffhook,
+                                isIncoming = isIncomingCall,
+                                actualEnd = actualEnd
+                            )
                         }
 
                         // Step 2a: After 3s — first attempt (OS usually writes CallLog within 1-3s)
-                        CoroutineScope(Dispatchers.IO).launch {
+                        LeadDialerApp.applicationScope.launch(Dispatchers.IO) {
                             kotlinx.coroutines.delay(3000L)
                             silentlyFixDurationFromCallLog(context, prefs, actualEnd)
                         }
 
                         // Step 2b: After 10s — guaranteed fallback attempt
                         // Even if user dismissed popup or 3s attempt got 0, OS always writes by 10s
-                        CoroutineScope(Dispatchers.IO).launch {
+                        LeadDialerApp.applicationScope.launch(Dispatchers.IO) {
                             kotlinx.coroutines.delay(10_000L)
                             silentlyFixDurationFromCallLog(context, prefs, actualEnd)
                         }
@@ -145,6 +186,9 @@ class IncomingCallReceiver : BroadcastReceiver() {
                         // rather than doing a Room DB lookup (which may fail if lead isn't synced).
                         val isIncomingLead = prefs.getBoolean("is_incoming_call", false)
                         val savedPhone     = prefs.getString("call_phone", "") ?: ""
+                        val savedStartTime = prefs.getLong("call_start_time", 0L)
+                        val savedName      = prefs.getString("call_name", "") ?: ""
+                        val savedOffhook   = prefs.getLong(CallManager.KEY_OFFHOOK_TIME, 0L)
 
                         if (isIncomingLead && savedPhone.isNotBlank()) {
                             // Incoming lead call — launch popup using saved lead prefs
@@ -154,7 +198,17 @@ class IncomingCallReceiver : BroadcastReceiver() {
                                 .putBoolean(CallManager.KEY_CONNECTED, false)
                                 .apply()
                             Log.d(TAG, "IDLE: incoming lead (race-condition path) → launchCallPopup from prefs")
-                            launchCallPopup(context, prefs, actualEnd)
+                            LeadDialerApp.applicationScope.launch(Dispatchers.IO) {
+                                launchCallPopup(
+                                    context = context,
+                                    phone = savedPhone,
+                                    name = savedName,
+                                    startTime = savedStartTime,
+                                    offhookTime = savedOffhook,
+                                    isIncoming = isIncomingLead,
+                                    actualEnd = actualEnd
+                                )
+                            }
                         } else {
                             // Unknown call ended — fall back to call log check
                             Log.d(TAG, "IDLE after OFFHOOK but KEY_CONNECTED=false — checking call log")
@@ -200,7 +254,7 @@ class IncomingCallReceiver : BroadcastReceiver() {
     private fun handleIncomingCall(context: Context, rawNumber: String) {
         val cleanNumber = rawNumber.filter { it.isDigit() }
 
-        CoroutineScope(Dispatchers.IO).launch {
+        LeadDialerApp.applicationScope.launch(Dispatchers.IO) {
             try {
                 val db   = AppDatabase.getInstance(context)
                 val lead = db.leadDao().getAllOnce().firstOrNull { l ->
@@ -253,17 +307,19 @@ class IncomingCallReceiver : BroadcastReceiver() {
     }
 
 
-    private fun launchCallPopup(context: Context, prefs: android.content.SharedPreferences, actualEnd: Long) {
-        val offhookTime = prefs.getLong(CallManager.KEY_OFFHOOK_TIME, 0L)
-        val startTime   = prefs.getLong("call_start_time", 0L)
-        val phone       = prefs.getString("call_phone", "") ?: ""
-        val name        = prefs.getString("call_name",  "") ?: ""
-
+    private fun launchCallPopup(
+        context: Context,
+        phone: String,
+        name: String,
+        startTime: Long,
+        offhookTime: Long,
+        isIncoming: Boolean,
+        actualEnd: Long
+    ) {
         val connectedMs = if (offhookTime > 0L) actualEnd - offhookTime
                           else actualEnd - startTime
-
-        val isIncoming  = prefs.getBoolean("is_incoming_call", false)
-
+ 
+        val prefs = context.getSharedPreferences(CallManager.PREF_NAME, Context.MODE_PRIVATE)
 
         if (!isIncoming && connectedMs < 1000L) {
             Log.d(TAG, "Connected duration ${connectedMs}ms < 1s — dual-SIM false trigger, resetting timings only")
@@ -272,10 +328,10 @@ class IncomingCallReceiver : BroadcastReceiver() {
                 .putLong(CallManager.KEY_OFFHOOK_TIME, 0L)
                 .putBoolean(CallManager.KEY_CONNECTED, false)
                 .apply()
-
+ 
             if (phone.isNotBlank()) {
-                val callStartTime = prefs.getLong("call_start_time", 0L)
-                CoroutineScope(Dispatchers.IO).launch {
+                val callStartTime = startTime
+                LeadDialerApp.applicationScope.launch(Dispatchers.IO) {
                     try {
                         val dao = AppDatabase.getInstance(context).callRecordDao()
                         dao.deleteByPhoneAndTime(phone.filter { it.isDigit() }, callStartTime)
@@ -287,8 +343,8 @@ class IncomingCallReceiver : BroadcastReceiver() {
             }
             return
         }
-
-
+ 
+ 
         val callLogDuration = getCallLogDuration(context, phone, startTime, actualEnd)
         val duration = when {
             callLogDuration != null && callLogDuration > 0 -> {
@@ -297,7 +353,7 @@ class IncomingCallReceiver : BroadcastReceiver() {
                 callLogDuration
             }
             callLogDuration != null && callLogDuration == 0L -> {
-
+ 
                 Log.d(TAG, "CallLog duration=0 → call not answered, setting 0 (ring was ${connectedMs/1000}s)")
                 0L
             }
@@ -306,35 +362,35 @@ class IncomingCallReceiver : BroadcastReceiver() {
                 (connectedMs / 1000).coerceAtLeast(0L)
             }
         }
-
-
+ 
+ 
         val autoStatus = if (duration == 0L) "Not Connected" else "Pending"
-
+ 
         val calledAt    = if (startTime > 0L) startTime else actualEnd - (duration * 1000)
         val timeFmt     = SimpleDateFormat("hh:mm a", Locale.getDefault())
         val calledAtStr = timeFmt.format(Date(calledAt))
-
+ 
         val cleanPhone = phone.filter { it.isDigit() }
         val cleanLast10 = cleanPhone.takeLast(10)
-
-        CoroutineScope(Dispatchers.IO).launch {
+ 
+        LeadDialerApp.applicationScope.launch(Dispatchers.IO) {
             try {
                 val db = AppDatabase.getInstance(context)
-
+ 
                 // Resolve real lead name or phone number immediately (don't default to "Manual Dial")
                 val foundLead = CallManager.currentLead
                     ?: db.leadDao().getAllOnce().firstOrNull { l ->
                         l.phone.filter { it.isDigit() }.takeLast(10) == cleanLast10
                     }
-
+ 
                 val resolvedName = when {
                     foundLead != null && foundLead.name.isNotBlank() && foundLead.name != "Manual Dial" -> foundLead.name
                     name.isNotBlank() && name != "Manual Dial" -> name
                     else -> phone.ifBlank { "Manual Dial" }
                 }
-
+ 
                 Log.d(TAG, "Call ended: name=$resolvedName phone=$cleanPhone duration=${duration}s status=$autoStatus calledAt=$calledAtStr")
-
+ 
                 val record = CallRecord(
                     phone     = cleanPhone,
                     name      = resolvedName,
@@ -342,34 +398,39 @@ class IncomingCallReceiver : BroadcastReceiver() {
                     calledAt  = calledAt,
                     status    = autoStatus
                 )
-
+ 
                 val dao = db.callRecordDao()
-
-                dao.updateDurationAndStatus(cleanPhone, calledAt, duration, autoStatus)
-
                 val existing = dao.getByPhoneAndTime(cleanPhone, calledAt)
-                if (existing == null) {
+                val finalRecord = if (existing != null) {
+                    val newStatus = if (existing.status == "Dialed" || existing.status == "Not Connected" || existing.status == "Pending")
+                        autoStatus else existing.status
+                    val updated = existing.copy(
+                        duration = if (duration > 0L) duration else existing.duration,
+                        status   = newStatus
+                    )
+                    dao.update(updated)
+                    Log.d(TAG, "AUTO-LOG: existing record UPDATED by ID duration=${duration}s status=$newStatus for $resolvedName ✅")
+                    updated
+                } else {
                     dao.insert(record)
                     Log.d(TAG, "AUTO-LOG: fresh record INSERTED for $resolvedName ($cleanPhone) — no preliminary existed ✅")
-
                     CallDurationHealWorker.schedule(context, cleanPhone, resolvedName, calledAt)
-                } else {
-                    Log.d(TAG, "AUTO-LOG: existing record UPDATED duration=${duration}s status=$autoStatus for $resolvedName ✅")
+                    record
                 }
-
+ 
                 try {
-                    FirestoreSource.saveCallRecord(record)
+                    FirestoreSource.saveCallRecord(finalRecord)
                 } catch (fe: Exception) {
                     Log.w(TAG, "AUTO-LOG: Firestore push failed (offline queue will retry): ${fe.message}")
                 }
-
+ 
                 val isHR = prefs.getBoolean("is_hr_user", false) || FirestoreSource.isHR
-
+ 
                 if (isHR) {
                     // HR calls: Auto-save directly without popup!
                     val hrStatus = if (duration > 0L) "Connected" else "Not Connected"
-                    val hrRecord = record.copy(status = hrStatus)
-                    dao.updateDurationAndStatus(cleanPhone, calledAt, duration, hrStatus)
+                    val hrRecord = finalRecord.copy(status = hrStatus)
+                    dao.update(hrRecord)
                     try {
                         FirestoreSource.saveCallRecord(hrRecord)
                     } catch (fe: Exception) {
@@ -377,12 +438,12 @@ class IncomingCallReceiver : BroadcastReceiver() {
                     }
                     Log.d(TAG, "HR call ended: Auto-saved without popup! status=$hrStatus duration=${duration}s ✅")
                 } else if (duration > 0L) {
-                    CallPopupNotifier.show(context, record, calledAtStr)
-                    Log.d(TAG, "Popup fired for ${record.name} | ${record.duration}s ✅")
+                    CallPopupNotifier.show(context, finalRecord, calledAtStr)
+                    Log.d(TAG, "Popup fired for ${finalRecord.name} | ${finalRecord.duration}s ✅")
                 } else {
                     Log.d(TAG, "Unanswered call — silently logged as Not Connected, no popup ✅")
                 }
-
+ 
             } catch (e: Exception) {
                 Log.e(TAG, "AUTO-LOG: DB save failed: ${e.message}")
             }
@@ -411,7 +472,7 @@ class IncomingCallReceiver : BroadcastReceiver() {
         val cleanPhone = phone.filter { it.isDigit() }
 
         // Fully async — NEVER blocks any thread
-        CoroutineScope(Dispatchers.IO).launch {
+        LeadDialerApp.applicationScope.launch(Dispatchers.IO) {
             try {
                 val dao      = AppDatabase.getInstance(context).callRecordDao()
                 val existing = dao.getByPhoneAndTime(cleanPhone, startTime)
@@ -514,7 +575,7 @@ class IncomingCallReceiver : BroadcastReceiver() {
     }
 
     private fun checkIncomingCallLogAndShowPopup(context: Context) {
-        CoroutineScope(Dispatchers.IO).launch {
+        LeadDialerApp.applicationScope.launch(Dispatchers.IO) {
             kotlinx.coroutines.delay(800)
             try {
                 val resolver = context.contentResolver
@@ -580,6 +641,46 @@ class IncomingCallReceiver : BroadcastReceiver() {
             } catch (e: Exception) {
                 Log.e(TAG, "checkIncomingCallLogAndShowPopup error: ${e.message}")
             }
+        }
+    }
+
+    /**
+     * Android 13+ fallback: reads the most recent INCOMING call from CallLog
+     * that appeared within the last 10 seconds.
+     *
+     * Used when EXTRA_INCOMING_NUMBER is empty (restricted on API 33+ without READ_CALL_LOG).
+     * CallLog entry appears within ~0.5–1s after ringing starts on most devices.
+     *
+     * Returns empty string if no matching entry found.
+     */
+    private fun getLatestIncomingNumberFromCallLog(context: Context): String {
+        return try {
+            val since = System.currentTimeMillis() - 10_000L  // within last 10 seconds
+            val cursor = context.contentResolver.query(
+                android.provider.CallLog.Calls.CONTENT_URI,
+                arrayOf(
+                    android.provider.CallLog.Calls.NUMBER,
+                    android.provider.CallLog.Calls.DATE,
+                    android.provider.CallLog.Calls.TYPE
+                ),
+                "${android.provider.CallLog.Calls.TYPE} = ? AND ${android.provider.CallLog.Calls.DATE} > ?",
+                arrayOf(
+                    android.provider.CallLog.Calls.INCOMING_TYPE.toString(),
+                    since.toString()
+                ),
+                "${android.provider.CallLog.Calls.DATE} DESC"
+            )
+            var result = ""
+            cursor?.use {
+                if (it.moveToFirst()) {
+                    val numIdx = it.getColumnIndex(android.provider.CallLog.Calls.NUMBER)
+                    if (numIdx >= 0) result = it.getString(numIdx) ?: ""
+                }
+            }
+            result
+        } catch (e: Exception) {
+            Log.w(TAG, "getLatestIncomingNumberFromCallLog error: ${e.message}")
+            ""
         }
     }
 }

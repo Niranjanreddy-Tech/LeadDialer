@@ -67,9 +67,9 @@ object CallManager {
                 val db  = AppDatabase.getInstance(context)
                 val dao = db.callRecordDao()
 
-                // Auto-cleanup: delete records older than 30 days to free storage
-                val cutoff30Days = System.currentTimeMillis() - 30L * 24 * 60 * 60 * 1000
-                dao.deleteOlderThan(cutoff30Days)
+                // Auto-cleanup: delete records older than 7 days to free storage
+                val cutoff7Days = System.currentTimeMillis() - 7L * 24 * 60 * 60 * 1000
+                dao.deleteOlderThan(cutoff7Days)
 
                 val preliminary = CallRecord(
                     phone    = lead.phone.filter { it.isDigit() },

@@ -15,7 +15,7 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.Chat
+import androidx.compose.material.icons.automirrored.filled.Chat
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
@@ -200,7 +200,7 @@ fun WaInboxScreen(onOpenThread: (uid: String, msg: InboxMessage) -> Unit) {
                             .background(waGreen.copy(alpha = 0.08f), CircleShape),
                         contentAlignment = Alignment.Center
                     ) {
-                        Icon(Icons.Default.Chat, contentDescription = null, tint = waGreen, modifier = Modifier.size(36.dp))
+                        Icon(Icons.AutoMirrored.Filled.Chat, contentDescription = null, tint = waGreen, modifier = Modifier.size(36.dp))
                     }
                     Spacer(modifier = Modifier.height(16.dp))
                     Text("No messages yet", fontWeight = FontWeight.SemiBold, fontSize = 17.sp, color = Color(0xFF2C2C2C))
@@ -218,7 +218,7 @@ fun WaInboxScreen(onOpenThread: (uid: String, msg: InboxMessage) -> Unit) {
                         waGreenLight = waGreenLight,
                         onClick = { onOpenThread(uid, msg) }
                     )
-                    Divider(thickness = 0.5.dp, color = Color(0xFFE0E0E0), modifier = Modifier.padding(start = 72.dp))
+                    HorizontalDivider(thickness = 0.5.dp, color = Color(0xFFE0E0E0), modifier = Modifier.padding(start = 72.dp))
                 }
             }
         }

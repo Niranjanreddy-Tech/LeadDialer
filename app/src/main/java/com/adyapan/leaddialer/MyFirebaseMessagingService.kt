@@ -119,6 +119,11 @@ class MyFirebaseMessagingService : FirebaseMessagingService() {
         Log.d(TAG, "New Token: $token")
 
         saveTokenToFirestore(token)
+
+        // Re-subscribe to topic on token rotation so device never misses announcements
+        com.google.firebase.messaging.FirebaseMessaging.getInstance()
+            .subscribeToTopic("all_employees")
+            .addOnSuccessListener { Log.d(TAG, "Re-subscribed to all_employees topic") }
     }
 
     // ─────────────────────────────────────────────────────────────

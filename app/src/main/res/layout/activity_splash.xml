@@ -144,7 +144,7 @@
             android:layout_width="wrap_content"
             android:layout_height="wrap_content"
             android:layout_marginTop="14dp"
-            android:text="Powered by Adyapan"
+            android:text="Powered by SR'S ADYAPAN PRIVATE LIMITED"
             android:textColor="#3DFFFFFF"
             android:textSize="12sp"
             android:letterSpacing="0.08"

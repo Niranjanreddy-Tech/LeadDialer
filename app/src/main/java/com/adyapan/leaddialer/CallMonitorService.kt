@@ -31,6 +31,9 @@ class CallMonitorService : Service() {
     private val serviceScope = CoroutineScope(Dispatchers.Default + SupervisorJob())
     private var callLogObserver: ContentObserver? = null
 
+    // When true (HR mode): record calls to Firebase silently — no popup shown
+    @Volatile private var silentMode = false
+
     // Duplicate popup guard — tracks CallLog DATE of last popup shown
     @Volatile private var popupShownForTimestamp = 0L
 
@@ -50,13 +53,37 @@ class CallMonitorService : Service() {
         private const val TAG = "CallMonitorService"
         private const val NOTIFICATION_ID = 9876
         private const val CHANNEL_ID = "call_monitor_channel"
+        const val EXTRA_SILENT_MODE = "silent_mode"
 
+        /** Start in normal mode (employee) — shows popup after each call. */
         fun start(context: Context) {
-            val intent = Intent(context, CallMonitorService::class.java)
-            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
-                context.startForegroundService(intent)
-            } else {
-                context.startService(intent)
+            try {
+                val intent = Intent(context, CallMonitorService::class.java)
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                    context.startForegroundService(intent)
+                } else {
+                    context.startService(intent)
+                }
+            } catch (e: Exception) {
+                // ForegroundServiceStartNotAllowedException on Android 12+
+                // when app is in background. Safe to ignore — service will
+                // be started next time user opens the app.
+                android.util.Log.w(TAG, "Could not start CallMonitorService (app in bg): ${e.message}")
+            }
+        }
+
+        /** Start in silent mode (HR) — records calls to Firebase WITHOUT showing popup. */
+        fun startSilent(context: Context) {
+            try {
+                val intent = Intent(context, CallMonitorService::class.java)
+                    .putExtra(EXTRA_SILENT_MODE, true)
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                    context.startForegroundService(intent)
+                } else {
+                    context.startService(intent)
+                }
+            } catch (e: Exception) {
+                android.util.Log.w(TAG, "Could not start CallMonitorService silent (app in bg): ${e.message}")
             }
         }
 
@@ -67,20 +94,38 @@ class CallMonitorService : Service() {
 
     override fun onCreate() {
         super.onCreate()
+        // CRITICAL: createNotificationChannel + startForeground must be called
+        // as the VERY FIRST thing in onCreate to avoid ForegroundServiceDidNotStartInTimeException
         createNotificationChannel()
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
-            startForeground(
-                NOTIFICATION_ID,
-                createNotification(),
-                ServiceInfo.FOREGROUND_SERVICE_TYPE_DATA_SYNC
-            )
-        } else {
-            startForeground(NOTIFICATION_ID, createNotification())
+        try {
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {
+                startForeground(
+                    NOTIFICATION_ID,
+                    createNotification(),
+                    ServiceInfo.FOREGROUND_SERVICE_TYPE_SPECIAL_USE
+                )
+            } else if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+                startForeground(
+                    NOTIFICATION_ID,
+                    createNotification(),
+                    ServiceInfo.FOREGROUND_SERVICE_TYPE_DATA_SYNC
+                )
+            } else {
+                startForeground(NOTIFICATION_ID, createNotification())
+            }
+        } catch (e: Exception) {
+            Log.e(TAG, "startForeground failed: ${e.message}")
+            stopSelf()
+            return
         }
         startMonitoring()
     }
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
+        // Latch silent mode from the starting Intent (HR mode = no popup)
+        if (intent?.getBooleanExtra(EXTRA_SILENT_MODE, false) == true) {
+            silentMode = true
+        }
         return START_STICKY
     }
 
@@ -133,7 +178,14 @@ class CallMonitorService : Service() {
                 }
             }
         }
-        contentResolver.registerContentObserver(CallLog.Calls.CONTENT_URI, true, callLogObserver!!)
+        try {
+            contentResolver.registerContentObserver(CallLog.Calls.CONTENT_URI, true, callLogObserver!!)
+        } catch (e: SecurityException) {
+            // READ_CALL_LOG permission not granted — service still runs, just without ContentObserver layer
+            Log.w(TAG, "READ_CALL_LOG not granted, ContentObserver skipped: ${e.message}")
+        } catch (e: Exception) {
+            Log.w(TAG, "ContentObserver register failed: ${e.message}")
+        }
 
         // ── LAYER 3: Edge-detect callActive flag going false ─────────────────
         serviceScope.launch {
@@ -282,13 +334,68 @@ class CallMonitorService : Service() {
                     status   = "Pending"
                 )
 
-                Log.d(TAG, "[$source] Popup: ${lead.name} | ${duration}s | timestamp=$timestamp")
+                Log.d(TAG, "[$source] Call recorded: ${lead.name} | ${finalDuration}s | silent=$silentMode")
 
-                // Fire popup via CallPopupNotifier — works on ALL Android 8+
-                // including Android 10+ where direct startActivity() from
-                // background / service is blocked by the OS.
-                withContext(Dispatchers.Main) {
-                    CallPopupNotifier.show(this@CallMonitorService, record, "")
+                if (silentMode) {
+                    // ── HR Silent Mode: save to Firebase directly, skip popup ──────
+                    val db2 = AppDatabase.getInstance(applicationContext)
+                    LeadDialerApp.applicationScope.launch {
+                        try {
+                            // ── DUPLICATE FIX: Check if "Manual Dial" record already exists ──
+                            // When user dials manually, IncomingCallReceiver saves a preliminary
+                            // "Manual Dial" record. CallMonitorService then fires again with the
+                            // real phone — creating 2 entries. We UPDATE the existing one instead.
+                            val existing = db2.callRecordDao().getByPhoneAndTime(resolvedPhone, timestamp)
+                            if (existing != null && (existing.name == "Manual Dial" || existing.name.isBlank())) {
+                                db2.callRecordDao().updateDurationAndStatus(resolvedPhone, timestamp, finalDuration, "Pending")
+                                Log.d(TAG, "[$source] Updated existing Manual Dial record (no duplicate)")
+                            } else {
+                                db2.callRecordDao().insert(record)
+                            }
+                            FirestoreSource.saveCallRecord(record)
+                            Log.d(TAG, "[$source] Silent record saved to Firebase (HR)")
+                        } catch (e: Exception) {
+                            Log.e(TAG, "[$source] Silent save error: ${e.message}")
+                        }
+                    }
+                } else {
+                    // ── Employee Mode: fire popup as usual ────────────────────────
+                    val db3 = AppDatabase.getInstance(applicationContext)
+                    val existing = db3.callRecordDao().getByPhoneAndTime(resolvedPhone, timestamp)
+                    if (existing != null && (existing.name == "Manual Dial" || existing.name.isBlank())) {
+                        db3.callRecordDao().updateDurationAndStatus(resolvedPhone, timestamp, finalDuration, "Pending")
+                        Log.d(TAG, "[$source] Updated existing Manual Dial record before popup (no duplicate)")
+                    }
+
+                    // ── FIX: Push "Pending" to Firebase using CANONICAL calledAt ──
+                    // CRITICAL: Use Room DB's calledAt (not call log timestamp) so that
+                    // the popup's later status update hits the SAME Firebase node.
+                    // Mismatch was causing 2 nodes: one "Pending" (never updated) + one "Connected"
+                    serviceScope.launch {
+                        try {
+                            // Re-fetch canonical timestamp from Room DB after any updates above
+                            val canonicalRecord = db3.callRecordDao().getByPhoneAndTime(resolvedPhone, timestamp)
+                            val syncRecord = if (canonicalRecord != null) {
+                                // Use canonical calledAt from Room DB — this matches what popup will use
+                                record.copy(calledAt = canonicalRecord.calledAt, name = canonicalRecord.name.takeIf { it.isNotBlank() } ?: record.name)
+                            } else {
+                                record
+                            }
+                            FirestoreSource.saveCallRecord(syncRecord)
+                            Log.d(TAG, "[$source] Auto-synced Pending call (calledAt=${syncRecord.calledAt}) → admin can see it")
+                        } catch (e: Exception) {
+                            Log.w(TAG, "[$source] Auto-sync to Firebase failed (non-fatal): ${e.message}")
+                        }
+                    }
+
+                    // Pass canonical record to popup so it uses matching calledAt
+                    val popupRecord = run {
+                        val canonical = db3.callRecordDao().getByPhoneAndTime(resolvedPhone, timestamp)
+                        if (canonical != null) record.copy(calledAt = canonical.calledAt) else record
+                    }
+                    withContext(Dispatchers.Main) {
+                        CallPopupNotifier.show(this@CallMonitorService, popupRecord, "")
+                    }
                 }
             }
         } catch (e: Exception) {

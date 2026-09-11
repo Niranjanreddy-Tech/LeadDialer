@@ -87,11 +87,22 @@ class CallHistoryFragment : Fragment() {
         // Date navigation listeners
         btnPrevDay?.setOnClickListener {
             currentSummaryDate -= 24 * 60 * 60 * 1000L
-            updateSummaryCard(callViewModel.allRecords.value ?: emptyList())
+            val records = deduplicateRecords(callViewModel.allRecords.value ?: emptyList())
+            updateSummaryCard(records)
         }
         btnNextDay?.setOnClickListener {
+            // Do not allow navigating past today
+            val todayMidnight = Calendar.getInstance().apply {
+                set(Calendar.HOUR_OF_DAY, 0); set(Calendar.MINUTE, 0)
+                set(Calendar.SECOND, 0); set(Calendar.MILLISECOND, 0)
+            }.timeInMillis
+            if (currentSummaryDate + 24 * 60 * 60 * 1000L > todayMidnight + 24 * 60 * 60 * 1000L - 1) {
+                Toast.makeText(requireContext(), "Can't navigate to future dates", Toast.LENGTH_SHORT).show()
+                return@setOnClickListener
+            }
             currentSummaryDate += 24 * 60 * 60 * 1000L
-            updateSummaryCard(callViewModel.allRecords.value ?: emptyList())
+            val records = deduplicateRecords(callViewModel.allRecords.value ?: emptyList())
+            updateSummaryCard(records)
         }
 
         // ── Observe all records → build grouped list with gaps ───────────
@@ -121,40 +132,33 @@ class CallHistoryFragment : Fragment() {
     override fun onResume() {
         super.onResume()
         callViewModel.syncCallRecordsFromFirebase()
+        // Restart countdown timers in case they expired while fragment was paused
+        startCountdown()
+        val currentRecords = deduplicateRecords(callViewModel.allRecords.value ?: emptyList())
+        startLiveGapTicker(currentRecords)
     }
 
     private fun deduplicateRecords(records: List<CallRecord>): List<CallRecord> {
-        val map = mutableMapOf<String, CallRecord>()
-        for (record in records.sortedBy { it.calledAt }) {
-            val cleanPhone = record.phone.filter { it.isDigit() }.takeLast(10)
-            val phoneKey = if (cleanPhone.isBlank()) record.phone else cleanPhone
-            val timeBucket = (record.calledAt / 300_000L) * 300_000L
-            val key = "${phoneKey}_$timeBucket"
-
-            val existing = map[key]
-            if (existing == null) {
-                map[key] = record
-            } else {
-                val useNew = when {
-                    // Higher duration always wins — never downgrade a real call to 0s
-                    record.duration > existing.duration -> true
-                    // If existing already has real talk time, do NOT replace with 0s record
-                    existing.duration > 0L && record.duration == 0L -> false
-                    // Only replace Dialed/Pending with a real outcome status (durations are equal)
-                    record.status != "Dialed" && record.status != "Pending" &&
-                            (existing.status == "Dialed" || existing.status == "Pending") -> true
-                    // Better name wins (only when everything else is equal)
-                    record.name.isNotBlank() && record.name != "Manual Dial" &&
-                            (existing.name.isBlank() || existing.name == "Manual Dial") -> true
-                    else -> false
-                }
-                if (useNew) {
-                    map[key] = record
+        // Group by phone + 10-second bucket:
+        // Merges near-simultaneous duplicate ring/talk entries for the SAME call attempt,
+        // but preserves repeated calls made 15-30s apart as distinct records.
+        return records
+            .groupBy { rec ->
+                val cleanPhone = rec.phone.filter(Char::isDigit).takeLast(10)
+                val timeBucket = (rec.calledAt / 10_000L) * 10_000L
+                if (cleanPhone.isNotBlank()) "${cleanPhone}_$timeBucket" else "${rec.calledAt}"
+            }
+            .values
+            .map { group ->
+                val withPhone = group.filter { it.phone.filter(Char::isDigit).length >= 7 }
+                when {
+                    withPhone.size == 1 -> withPhone.first()
+                    withPhone.size > 1  -> withPhone.maxByOrNull { it.duration }!!
+                    else                -> group.maxByOrNull { it.duration } ?: group.first()
                 }
             }
-        }
-        return map.values.toList()
     }
+
 
 
     // ── Build display list: headers + calls + gap separators ─────────────

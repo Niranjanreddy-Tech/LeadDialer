@@ -127,16 +127,17 @@ class AdminEmployeeAttendanceActivity : AppCompatActivity() {
                 val holidayMap = FirestoreSource.fetchHolidaysOnce()
                 val snap = db.collection("attendance").document(uid).collection("dates").get().await()
 
-                // ── Build record map with selfie fields ──────────────────────
+                // ── Build record map WITHOUT heavy selfie strings (On-Demand Loading) ──
                 val recordMap = mutableMapOf<String, Map<String, Any?>>()
                 for (doc in snap.documents) {
                     if (doc.id.startsWith(prefix)) {
+                        val hasInSelfie  = !doc.getString("checkInSelfie").isNullOrBlank()
+                        val hasOutSelfie = !doc.getString("checkOutSelfie").isNullOrBlank()
                         recordMap[doc.id] = mapOf(
-                            "checkIn"        to doc.getString("checkIn"),
-                            "checkOut"       to doc.getString("checkOut"),
-                            "status"         to doc.getString("status"),
-                            "checkInSelfie"  to doc.getString("checkInSelfie"),
-                            "checkOutSelfie" to doc.getString("checkOutSelfie")
+                            "checkIn"   to doc.getString("checkIn"),
+                            "checkOut"  to doc.getString("checkOut"),
+                            "status"    to doc.getString("status"),
+                            "hasSelfie" to (hasInSelfie || hasOutSelfie)
                         )
                     }
                 }
@@ -168,6 +169,7 @@ class AdminEmployeeAttendanceActivity : AppCompatActivity() {
 
                     val rec    = recordMap[dateKey]
                     val status = rec?.get("status") as? String
+                    val hasSelfie = rec?.get("hasSelfie") as? Boolean ?: false
 
                     if (rec != null && status?.equals("Absent", ignoreCase = true) != true && status?.equals("LOP", ignoreCase = true) != true) workedCount++
                     when {
@@ -180,13 +182,13 @@ class AdminEmployeeAttendanceActivity : AppCompatActivity() {
                     rows.add(DayAttendanceRow(
                         dateKey        = dateKey,
                         displayDate    = displayDate,
-                        checkIn        = rec?.get("checkIn")        as? String,
-                        checkOut       = rec?.get("checkOut")       as? String,
+                        checkIn        = rec?.get("checkIn")   as? String,
+                        checkOut       = rec?.get("checkOut")  as? String,
                         status         = status,
                         isWeeklyOff    = isWeeklyOff,
                         isFuture       = isFuture,
-                        checkInSelfie  = rec?.get("checkInSelfie")  as? String,
-                        checkOutSelfie = rec?.get("checkOutSelfie") as? String,
+                        checkInSelfie  = if (hasSelfie) "PRESENT" else null, // Marker for selfie availability
+                        checkOutSelfie = null,
                         isHoliday      = isHoliday,
                         holidayName    = if (rec == null && isHoliday && !isWeeklyOff) holidayMap[dateKey] else null
                     ))
@@ -248,13 +250,11 @@ class AdminEmployeeAttendanceActivity : AppCompatActivity() {
                         "status"       to selectedOption,
                         "checkIn"      to row.checkIn,
                         "checkOut"     to row.checkOut,
-                        "checkInSelfie"  to row.checkInSelfie,
-                        "checkOutSelfie" to row.checkOutSelfie,
                         "manuallySet"  to true
                     )
                     db.collection("attendance").document(uid)
                         .collection("dates").document(row.dateKey)
-                        .set(data)
+                        .set(data, com.google.firebase.firestore.SetOptions.merge())
                         .addOnSuccessListener {
                             Toast.makeText(this, "Attendance updated to $selectedOption", Toast.LENGTH_SHORT).show()
                             loadMonth()
@@ -268,38 +268,63 @@ class AdminEmployeeAttendanceActivity : AppCompatActivity() {
             .show()
     }
 
-    // ── Selfie Dialog ─────────────────────────────────────────────────────────
+    // ── Selfie Dialog (On-Demand Loading) ─────────────────────────────────────
     private fun showSelfieDialog(row: DayAttendanceRow) {
-        val dialogView = LayoutInflater.from(this).inflate(R.layout.dialog_view_selfie, null)
-        val imgIn  = dialogView.findViewById<ImageView>(R.id.imgCheckIn)
-        val imgOut = dialogView.findViewById<ImageView>(R.id.imgCheckOut)
-        val tvIn   = dialogView.findViewById<TextView>(R.id.tvCheckInTitle)
-        val tvOut  = dialogView.findViewById<TextView>(R.id.tvCheckOutTitle)
+        val progressDialog = AlertDialog.Builder(this)
+            .setMessage("Loading selfie...")
+            .setCancelable(false)
+            .create()
+            .also { it.show() }
 
-        fun decodeAndShow(base64: String?, imgView: ImageView, label: TextView) {
-            if (!base64.isNullOrBlank()) {
-                try {
-                    val bytes  = Base64.decode(base64, Base64.DEFAULT)
-                    val bitmap = BitmapFactory.decodeByteArray(bytes, 0, bytes.size)
-                    imgView.setImageBitmap(bitmap)
-                } catch (e: Exception) {
-                    imgView.visibility = View.GONE
-                    label.visibility   = View.GONE
+        // Fetch selfie data ON-DEMAND only when admin clicks to view
+        db.collection("attendance").document(uid)
+            .collection("dates").document(row.dateKey)
+            .get()
+            .addOnSuccessListener { doc ->
+                progressDialog.dismiss()
+                val inSelfie  = doc.getString("checkInSelfie")
+                val outSelfie = doc.getString("checkOutSelfie")
+
+                if (inSelfie.isNullOrBlank() && outSelfie.isNullOrBlank()) {
+                    Toast.makeText(this, "No selfie available", Toast.LENGTH_SHORT).show()
+                    return@addOnSuccessListener
                 }
-            } else {
-                imgView.visibility = View.GONE
-                label.visibility   = View.GONE
+
+                val dialogView = LayoutInflater.from(this).inflate(R.layout.dialog_view_selfie, null)
+                val imgIn  = dialogView.findViewById<ImageView>(R.id.imgCheckIn)
+                val imgOut = dialogView.findViewById<ImageView>(R.id.imgCheckOut)
+                val tvIn   = dialogView.findViewById<TextView>(R.id.tvCheckInTitle)
+                val tvOut  = dialogView.findViewById<TextView>(R.id.tvCheckOutTitle)
+
+                fun decodeAndShow(base64: String?, imgView: ImageView, label: TextView) {
+                    if (!base64.isNullOrBlank()) {
+                        try {
+                            val bytes  = Base64.decode(base64, Base64.DEFAULT)
+                            val bitmap = BitmapFactory.decodeByteArray(bytes, 0, bytes.size)
+                            imgView.setImageBitmap(bitmap)
+                        } catch (e: Exception) {
+                            imgView.visibility = View.GONE
+                            label.visibility   = View.GONE
+                        }
+                    } else {
+                        imgView.visibility = View.GONE
+                        label.visibility   = View.GONE
+                    }
+                }
+
+                decodeAndShow(inSelfie,  imgIn,  tvIn)
+                decodeAndShow(outSelfie, imgOut, tvOut)
+
+                AlertDialog.Builder(this)
+                    .setTitle("${name} — ${row.displayDate}")
+                    .setView(dialogView)
+                    .setPositiveButton("Close") { d, _ -> d.dismiss() }
+                    .show()
             }
-        }
-
-        decodeAndShow(row.checkInSelfie,  imgIn,  tvIn)
-        decodeAndShow(row.checkOutSelfie, imgOut, tvOut)
-
-        AlertDialog.Builder(this)
-            .setTitle("${name} — ${row.displayDate}")
-            .setView(dialogView)
-            .setPositiveButton("Close") { d, _ -> d.dismiss() }
-            .show()
+            .addOnFailureListener { e ->
+                progressDialog.dismiss()
+                Toast.makeText(this, "Failed to load selfie: ${e.message}", Toast.LENGTH_SHORT).show()
+            }
     }
 
     // Manual attendance dialog removed — admin view only

@@ -27,7 +27,7 @@ class AttendanceSelfieCleanupWorker(
     companion object {
         const val WORK_NAME = "attendance_selfie_cleanup"
         private const val TAG = "SelfieCleanupWorker"
-        private const val RETENTION_DAYS = 60
+        private const val RETENTION_DAYS = 45
     }
 
     override suspend fun doWork(): Result {

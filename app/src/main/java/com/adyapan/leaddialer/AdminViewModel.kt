@@ -533,14 +533,26 @@ class AdminViewModel : ViewModel() {
             try {
                 val countersRef = FirebaseDatabase.getInstance().getReference("rtdb_counters")
                 val leadsRef    = FirebaseDatabase.getInstance().getReference("rtdb_leads")
-                val leadsSnap   = leadsRef.get().await()
+
+                // COST FIX: Check if counters already exist before downloading all of rtdb_leads.
+                // rtdb_counters are maintained in real-time by saveLead() / deleteLead().
+                // Full recalculation from rtdb_leads is only needed when counters are missing
+                // (e.g. first ever run or after a manual reset). This saves 8 MB RTDB download
+                // per admin app open when counters already exist.
+                val countersSnap = countersRef.get().await()
+                if (countersSnap.exists() && countersSnap.childrenCount > 0) {
+                    Log.d("AdminVM", "rtdb_counters already populated (${countersSnap.childrenCount} users) — skipping full rtdb_leads download ✅")
+                    return@launch
+                }
+
+                val leadsSnap = leadsRef.get().await()
 
                 if (!leadsSnap.exists()) {
                     Log.d("AdminVM", "rtdb_leads is empty — nothing to sync.")
                     return@launch
                 }
 
-                Log.d("AdminVM", "Recalculating rtdb_counters from rtdb_leads...")
+                Log.d("AdminVM", "rtdb_counters missing — recalculating from rtdb_leads (first-time init)...")
                 val updates = mutableMapOf<String, Any>()
 
                 leadsSnap.children.forEach { userNode ->

@@ -348,19 +348,18 @@ fun AdminLeavesScreen(
                 }
             }
 
-            // Stats Cards Row: Total, Approved, Pending
+            // Stats Cards Row: Total, Approved, Pending (Equal Size Grid)
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .padding(bottom = 16.dp),
-                horizontalArrangement = Arrangement.spacedBy(10.dp)
+                    .padding(bottom = 12.dp),
+                horizontalArrangement = Arrangement.spacedBy(6.dp)
             ) {
                 // Total Leaves Card (Purple)
                 AttendanceStatCard(
-                    title = "Total Leaves",
+                    title = "Total",
                     count = totalLeavesCount,
                     textColor = Color(0xFF8B5CF6),
-                    gradientColors = listOf(Color(0x1A8B5CF6), Color(0x0A8B5CF6)),
                     borderColor = Color(0x408B5CF6),
                     modifier = Modifier.weight(1f),
                     selected = selectedFilter == "Total",
@@ -372,7 +371,6 @@ fun AdminLeavesScreen(
                     title = "Approved",
                     count = approvedLeavesCount,
                     textColor = Color(0xFF10B981),
-                    gradientColors = listOf(Color(0x1A10B981), Color(0x0A10B981)),
                     borderColor = Color(0x4010B981),
                     modifier = Modifier.weight(1f),
                     selected = selectedFilter == "Approved",
@@ -384,7 +382,6 @@ fun AdminLeavesScreen(
                     title = "Pending",
                     count = pendingLeavesCount,
                     textColor = Color(0xFFEA580C),
-                    gradientColors = listOf(Color(0x1AEA580C), Color(0x0AEA580C)),
                     borderColor = Color(0x40EA580C),
                     modifier = Modifier.weight(1f),
                     selected = selectedFilter == "Pending",

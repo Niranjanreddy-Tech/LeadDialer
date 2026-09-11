@@ -216,31 +216,7 @@
                     android:textColor="#AEAEB2"/>
             </LinearLayout>
 
-            <!-- Sales Leads -->
-            <LinearLayout
-                android:layout_width="0dp"
-                android:layout_height="wrap_content"
-                android:layout_weight="1"
-                android:orientation="vertical"
-                android:gravity="center"
-                android:background="@drawable/bg_stat_green"
-                android:paddingTop="8dp"
-                android:paddingBottom="8dp"
-                android:layout_marginEnd="6dp">
-                <TextView
-                    android:id="@+id/tvSalesCount"
-                    android:layout_width="wrap_content"
-                    android:layout_height="wrap_content"
-                    android:textSize="18sp"
-                    android:textStyle="bold"
-                    android:textColor="#16A34A"/>
-                <TextView
-                    android:layout_width="wrap_content"
-                    android:layout_height="wrap_content"
-                    android:text="Sales"
-                    android:textSize="10sp"
-                    android:textColor="#AEAEB2"/>
-            </LinearLayout>
+
 
             <!-- Target -->
             <LinearLayout
@@ -262,10 +238,64 @@
                 <TextView
                     android:layout_width="wrap_content"
                     android:layout_height="wrap_content"
-                    android:text="Target"
+                    android:text="Achieved"
                     android:textSize="10sp"
                     android:textColor="#AEAEB2"/>
             </LinearLayout>
+
+        </LinearLayout>
+
+        <!-- Target Status Banner -->
+        <LinearLayout
+            android:id="@+id/layoutTargetStatus"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:orientation="horizontal"
+            android:gravity="center_vertical"
+            android:paddingStart="12dp"
+            android:paddingEnd="12dp"
+            android:paddingTop="8dp"
+            android:paddingBottom="8dp"
+            android:layout_marginStart="16dp"
+            android:layout_marginEnd="16dp"
+            android:layout_marginBottom="12dp"
+            android:background="@drawable/bg_target_status"
+            android:visibility="gone">
+
+            <ImageView
+                android:id="@+id/ivTargetIcon"
+                android:layout_width="14dp"
+                android:layout_height="14dp"
+                android:src="@drawable/ic_target"
+                app:tint="#7C3AED" />
+
+            <TextView
+                android:id="@+id/tvTargetStatusText"
+                android:layout_width="0dp"
+                android:layout_height="wrap_content"
+                android:layout_weight="1"
+                android:layout_marginStart="6dp"
+                android:textSize="11sp"
+                android:textStyle="bold"
+                android:textColor="#475569"
+                android:singleLine="true"
+                android:ellipsize="end"
+                android:text="Admin Target: 10 • Achieved: 5" />
+
+            <TextView
+                android:id="@+id/tvTargetBadge"
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:text="✔ Achieved"
+                android:textSize="9sp"
+                android:textStyle="bold"
+                android:textColor="#FFFFFF"
+                android:background="@drawable/bg_badge_achieved"
+                android:paddingStart="6dp"
+                android:paddingEnd="6dp"
+                android:paddingTop="2dp"
+                android:paddingBottom="2dp"
+                android:visibility="gone" />
 
         </LinearLayout>
 
@@ -331,27 +361,59 @@
 
             </LinearLayout>
 
-            <!-- Row 2: Attendance -->
-            <com.google.android.material.button.MaterialButton
-                android:id="@+id/btnAttendance"
-                style="@style/Widget.MaterialComponents.Button.OutlinedButton"
+            <!-- Row 2: Attendance & Call Employee -->
+            <LinearLayout
                 android:layout_width="match_parent"
                 android:layout_height="wrap_content"
-                android:layout_marginTop="8dp"
-                android:text="Attendance"
-                android:textColor="#34C759"
-                app:strokeColor="#34C759"
-                app:strokeWidth="0.8dp"
-                app:cornerRadius="10dp"
-                app:icon="@drawable/ic_attendance"
-                app:iconTint="#34C759"
-                app:iconSize="14dp"
-                app:iconGravity="textStart"
-                android:textSize="11sp"
-                android:paddingTop="8dp"
-                android:paddingBottom="8dp"
-                android:insetTop="0dp"
-                android:insetBottom="0dp" />
+                android:orientation="horizontal"
+                android:layout_marginTop="8dp">
+
+                <com.google.android.material.button.MaterialButton
+                    android:id="@+id/btnAttendance"
+                    style="@style/Widget.MaterialComponents.Button.OutlinedButton"
+                    android:layout_width="0dp"
+                    android:layout_height="wrap_content"
+                    android:layout_weight="1"
+                    android:text="Attendance"
+                    android:textColor="#34C759"
+                    app:strokeColor="#34C759"
+                    app:strokeWidth="0.8dp"
+                    app:cornerRadius="10dp"
+                    app:icon="@drawable/ic_attendance"
+                    app:iconTint="#34C759"
+                    app:iconSize="14dp"
+                    app:iconGravity="textStart"
+                    android:textSize="11sp"
+                    android:paddingTop="8dp"
+                    android:paddingBottom="8dp"
+                    android:insetTop="0dp"
+                    android:insetBottom="0dp" />
+
+                <View
+                    android:layout_width="8dp"
+                    android:layout_height="match_parent" />
+
+                <com.google.android.material.button.MaterialButton
+                    android:id="@+id/btnCallEmployee"
+                    android:layout_width="0dp"
+                    android:layout_height="wrap_content"
+                    android:layout_weight="1"
+                    android:text="Call"
+                    android:textColor="#FFFFFF"
+                    app:backgroundTint="#22C55E"
+                    app:elevation="0dp"
+                    app:cornerRadius="10dp"
+                    app:icon="@android:drawable/ic_menu_call"
+                    app:iconTint="#FFFFFF"
+                    app:iconSize="14dp"
+                    app:iconGravity="textStart"
+                    android:textSize="11sp"
+                    android:paddingTop="8dp"
+                    android:paddingBottom="8dp"
+                    android:insetTop="0dp"
+                    android:insetBottom="0dp" />
+
+            </LinearLayout>
 
             <!-- Row 3: Edit Profile & Set Target -->
             <LinearLayout

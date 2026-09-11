@@ -41,14 +41,17 @@ class AdminEmployeeAdapter(
         val leads         : TextView = view.findViewById(R.id.tvLeadCount)
         val connected     : TextView = view.findViewById(R.id.tvConnectedCount)
         val interested    : TextView = view.findViewById(R.id.tvInterestedCount)
-        val sales         : TextView = view.findViewById(R.id.tvSalesCount)
         val expected      : TextView = view.findViewById(R.id.tvExpectedSales)
         val adminTarget   : TextView = view.findViewById(R.id.tvAdminTarget)
         val rowAdminTarget: View     = view.findViewById(R.id.rowAdminTarget)
+        val layoutTargetStatus: View = view.findViewById(R.id.layoutTargetStatus)
+        val targetStatusText: TextView = view.findViewById(R.id.tvTargetStatusText)
+        val targetBadge   : TextView = view.findViewById(R.id.tvTargetBadge)
         val btnEdit       : View     = view.findViewById(R.id.btnEditProfile)
         val btnMessage    : View     = view.findViewById(R.id.btnSendMessage)
         val btnViewLeads  : View     = view.findViewById(R.id.btnViewLeads)
         val btnAttendance : View     = view.findViewById(R.id.btnAttendance)
+        val btnCall       : View?    = view.findViewById(R.id.btnCallEmployee)
     }
 
     override fun onCreateViewHolder(parent: ViewGroup, viewType: Int): VH {
@@ -96,7 +99,6 @@ class AdminEmployeeAdapter(
         holder.leads.text      = emp.totalLeads.toString()
         holder.connected.text  = emp.connected.toString()
         holder.interested.text = emp.interested.toString()
-        holder.sales.text      = emp.salesDone.toString()
         holder.expected.text   = emp.expectedSales.toString()
 
         // Success rate percentage
@@ -117,9 +119,40 @@ class AdminEmployeeAdapter(
 
         // Admin Daily Target button text
         if (emp.adminTarget > 0) {
-            holder.adminTarget.text = "Admin Target: ${emp.adminTarget}"
+            holder.adminTarget.text = "Target: ${emp.adminTarget}"
         } else {
             holder.adminTarget.text = "Set Target"
+        }
+
+        // Individual Target Achieved & Status Banner
+        val hasTarget = emp.adminTarget > 0
+        val hasAchieved = emp.expectedSales > 0
+        if (hasTarget || hasAchieved) {
+            holder.layoutTargetStatus.visibility = View.VISIBLE
+            val isAchieved = hasTarget && emp.expectedSales >= emp.adminTarget
+            if (isAchieved) {
+                holder.layoutTargetStatus.setBackgroundResource(R.drawable.bg_target_status_achieved)
+                holder.targetStatusText.text = "Admin Target: ${emp.adminTarget}  •  Achieved: ${emp.expectedSales}"
+                holder.targetStatusText.setTextColor(0xFF166534.toInt())
+                holder.targetBadge.visibility = View.VISIBLE
+                holder.targetBadge.text = "✔ Achieved"
+                holder.targetBadge.setBackgroundResource(R.drawable.bg_badge_achieved)
+            } else if (hasTarget) {
+                val pct = ((emp.expectedSales.toFloat() / emp.adminTarget) * 100).toInt().coerceIn(0, 100)
+                holder.layoutTargetStatus.setBackgroundResource(R.drawable.bg_target_status)
+                holder.targetStatusText.text = "Admin Target: ${emp.adminTarget}  •  Achieved: ${emp.expectedSales}"
+                holder.targetStatusText.setTextColor(0xFF475569.toInt())
+                holder.targetBadge.visibility = View.VISIBLE
+                holder.targetBadge.text = "$pct%"
+                holder.targetBadge.setBackgroundResource(R.drawable.bg_tl_badge)
+            } else {
+                holder.layoutTargetStatus.setBackgroundResource(R.drawable.bg_target_status)
+                holder.targetStatusText.text = "Target Achieved: ${emp.expectedSales}  (Target not set)"
+                holder.targetStatusText.setTextColor(0xFF475569.toInt())
+                holder.targetBadge.visibility = View.GONE
+            }
+        } else {
+            holder.layoutTargetStatus.visibility = View.GONE
         }
 
         // Click actions
@@ -127,6 +160,35 @@ class AdminEmployeeAdapter(
         holder.btnViewLeads.setOnClickListener { onClick(emp) }
         holder.btnMessage.setOnClickListener { onMessageClick(emp) }
         holder.btnAttendance.setOnClickListener { onAttendanceClick(emp) }
+        holder.btnCall?.setOnClickListener {
+            // Use employee's personal phone number (from Firestore users collection)
+            val phone = emp.personalPhone.filter { it.isDigit() || it == '+' }
+                .let { if (it.startsWith("+")) it else it.filter { c -> c.isDigit() } }
+            val digits = phone.filter { it.isDigit() }
+            if (digits.length >= 10) {
+                try {
+                    val intent = android.content.Intent(
+                        android.content.Intent.ACTION_DIAL,
+                        android.net.Uri.parse("tel:$phone")
+                    ).apply {
+                        addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK)
+                    }
+                    holder.itemView.context.startActivity(intent)
+                } catch (e: Exception) {
+                    android.widget.Toast.makeText(
+                        holder.itemView.context,
+                        "Cannot place call: ${e.message}",
+                        android.widget.Toast.LENGTH_SHORT
+                    ).show()
+                }
+            } else {
+                android.widget.Toast.makeText(
+                    holder.itemView.context,
+                    "No phone number saved for ${emp.employeeName}. Ask them to update their profile.",
+                    android.widget.Toast.LENGTH_SHORT
+                ).show()
+            }
+        }
         holder.rowAdminTarget.setOnClickListener { onSetTargetClick(emp) }
 
         if (showEditButton) {

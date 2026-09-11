@@ -87,12 +87,14 @@ class CallViewModel(application: Application) : AndroidViewModel(application) {
             val finalRecord = cleanRecord.copy(calledAt = canonicalCalledAt)
 
             if (existingRecord != null) {
-                dao.updateDurationAndStatus(
-                    phone    = cleanPhone,
-                    calledAt = cleanRecord.calledAt,
+                val updated = existingRecord.copy(
                     duration = if (finalRecord.duration > 0L) finalRecord.duration else existingRecord.duration,
-                    status   = finalRecord.status
+                    status   = finalRecord.status,
+                    note     = finalRecord.note.ifBlank { existingRecord.note },
+                    aiSummary = finalRecord.aiSummary.ifBlank { existingRecord.aiSummary },
+                    aiFullDetails = finalRecord.aiFullDetails.ifBlank { existingRecord.aiFullDetails }
                 )
+                dao.update(updated)
             } else {
                 repo.insert(finalRecord)
             }
@@ -125,10 +127,17 @@ class CallViewModel(application: Application) : AndroidViewModel(application) {
                 } else {
                     finalRecord
                 }
-                FirestoreSource.saveCallRecord(recordWithAi)
-                Log.d(TAG_CALL_VM, "Instant push: single record with AI summary synced to RTDB → admin updated")
+                val pushed = FirestoreSource.saveCallRecord(recordWithAi)
+                if (!pushed) {
+                    // Quick retry after 3 seconds for transient network drops
+                    kotlinx.coroutines.delay(3000L)
+                    val retryPushed = FirestoreSource.saveCallRecord(recordWithAi)
+                    Log.d(TAG_CALL_VM, "Retry push result: $retryPushed")
+                } else {
+                    Log.d(TAG_CALL_VM, "Instant push: single record with AI summary synced to RTDB → admin updated")
+                }
             } catch (e: Exception) {
-                Log.w(TAG_CALL_VM, "Instant single-record push failed: ${e.message}")
+                Log.w(TAG_CALL_VM, "Instant single-record push failed (will auto-sync via safety net): ${e.message}")
             }
 
             if (updatedLead != null) {
@@ -162,10 +171,12 @@ class CallViewModel(application: Application) : AndroidViewModel(application) {
                 Log.e(TAG_CALL_VM, "Failed to update attendance call count: ${e.message}")
             }
 
-            // ── STEP B: Full batch sync in background (leads + all records + Sheets) ──
-            Log.d(TAG_CALL_VM, "Background batch sync starting...")
-            _callsUntilSync.postValue(0)
-            batchSyncNow()
+            // COST FIX: Removed batchSyncNow() from here.
+            // Previously ALL today's records were re-uploaded on every single call
+            // (10 calls = 10 x 10 = 100 writes instead of 10).
+            // Now only the single new record syncs instantly (Step A above).
+            // Full batch sync runs when app goes to background (MainActivity.onStop).
+            Log.d(TAG_CALL_VM, "Single record synced instantly. Batch sync deferred to onStop.")
         }
     }
 

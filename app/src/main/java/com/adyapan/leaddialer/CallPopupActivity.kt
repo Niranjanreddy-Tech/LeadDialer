@@ -35,6 +35,7 @@ class CallPopupActivity : AppCompatActivity() {
     private var isSummarizing = false
 
     override fun onCreate(savedInstanceState: Bundle?) {
+        isActivityActive = true
         super.onCreate(savedInstanceState)
 
         if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.O_MR1) {
@@ -53,15 +54,28 @@ class CallPopupActivity : AppCompatActivity() {
         attendanceViewModel = ViewModelProvider(this, AttendanceViewModelFactory(application))[AttendanceViewModel::class.java]
 
         // ── Load the call record from the queue ───────────────────────────────
-        // First try the intent (direct call trigger), then fallback to the queue head
-        var record = if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.TIRAMISU) {
-            intent.getParcelableExtra("call_record", CallRecord::class.java)
-        } else {
-            @Suppress("DEPRECATION")
-            intent.getParcelableExtra("call_record")
-        }
+        // First try the intent (direct call trigger), then fallback to the queue head.
+        // SAFETY: Wrapped in try-catch because on some OEM ROMs (Oppo/Realme ColorOS,
+        // Xiaomi MIUI) the parcelable extra can arrive as null or corrupted when the
+        // activity is started from a background/lockscreen trigger, causing a
+        // NullPointerException inside Class.isInterface() deep in Android's Parcel code.
+        var record: CallRecord? = null
+        var calledAtStr: String? = null
 
-        var calledAtStr = intent.getStringExtra("called_at_str")
+        try {
+            record = if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.TIRAMISU) {
+                intent.getParcelableExtra("call_record", CallRecord::class.java)
+            } else {
+                @Suppress("DEPRECATION")
+                intent.getParcelableExtra("call_record")
+            }
+            calledAtStr = intent.getStringExtra("called_at_str")
+        } catch (e: Exception) {
+            // OEM ROM sent corrupted/null parcelable — swallow crash, fallback to queue below
+            Log.w("CallPopupActivity", "Intent parcelable read failed (OEM ROM bug), falling back to queue: ${e.message}")
+            record = null
+            calledAtStr = null
+        }
 
         if (record == null) {
             val queued = CallPopupNotifier.getNextPending(this)
@@ -86,29 +100,49 @@ class CallPopupActivity : AppCompatActivity() {
         // It stays until the employee actually selects a status (clearPending is called in saveStatus).
 
         if (record != null) {
+            // Ensure calledAtStr is never null — guard against NullPointerException crash
+            val safeCalledAtStr = calledAtStr
+                ?: SimpleDateFormat("hh:mm a", Locale.getDefault()).format(Date(record.calledAt))
+
             lifecycleScope.launch(Dispatchers.IO) {
                 if (CallManager.currentLead == null) {
                     val cleanPhone = record.phone.filter { it.isDigit() }
                     if (cleanPhone.length >= 10) {
-                        val db = AppDatabase.getInstance(this@CallPopupActivity)
-                        val foundLead = db.leadDao().getAllOnce().firstOrNull { l ->
-                            val stored = l.phone.filter { it.isDigit() }
-                            stored.takeLast(10) == cleanPhone.takeLast(10)
-                        }
-                        if (foundLead != null) {
-                            CallManager.currentLead = foundLead
-                            Log.d("CallPopupActivity", "Associated incoming call with saved lead: ${foundLead.name}")
+                        try {
+                            val db = AppDatabase.getInstance(this@CallPopupActivity)
+                            val foundLead = db.leadDao().getAllOnce().firstOrNull { l ->
+                                val stored = l.phone.filter { it.isDigit() }
+                                stored.takeLast(10) == cleanPhone.takeLast(10)
+                            }
+                            if (foundLead != null) {
+                                CallManager.currentLead = foundLead
+                                Log.d("CallPopupActivity", "Associated incoming call with saved lead: ${foundLead.name}")
+                            }
+                        } catch (e: Exception) {
+                            Log.e("CallPopupActivity", "Lead lookup error: ${e.message}")
                         }
                     }
                 }
                 withContext(Dispatchers.Main) {
-                    showCallStatusDialog(record, calledAtStr!!)
+                    if (!isFinishing && !isDestroyed) {
+                        showCallStatusDialog(record, safeCalledAtStr)
+                    }
                 }
             }
         } else {
             super.finish()
         }
 
+    }
+
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        setIntent(intent)
+        // Do NOT call recreate() here — it would destroy any in-progress dialog
+        // (e.g. employee typing "Not Interested" reason) and lose their input.
+        // New call record will be loaded from queue via CallPopupNotifier once
+        // the current dialog is dismissed and finish() is called normally.
+        Log.d("CallPopupActivity", "onNewIntent: new call queued, will show after current dialog closes")
     }
 
     // Block back-press while the call-status summary sheet is open.
@@ -119,6 +153,7 @@ class CallPopupActivity : AppCompatActivity() {
             // Do nothing — force employee to answer
             return
         }
+        @Suppress("DEPRECATION")
         super.onBackPressed()
     }
 
@@ -251,12 +286,34 @@ class CallPopupActivity : AppCompatActivity() {
             showCustomStatusDialog(record)
         }
         view.findViewById<Button>(R.id.btnSkip).setOnClickListener {
-            dialog.dismiss()
+            // Skip = employee saw the popup but chose not to categorize
+            // Mark as "Connected" (call happened, duration > 0) so admin sees it correctly
+            disableAllButtons()
+            saveStatus("Connected")
         }
 
         dialog.setOnDismissListener {
             isSummarizing = false
             if (!isNavigatingToNextDialog) {
+                // If dismissed without selecting a status, mark as "Connected"
+                // so admin doesn't see "Pending" for completed calls
+                lifecycleScope.launch(Dispatchers.IO) {
+                    try {
+                        val dao = AppDatabase.getInstance(this@CallPopupActivity).callRecordDao()
+                        val existing = dao.getByPhoneAndTime(record.phone.filter { it.isDigit() }, record.calledAt)
+                        if (existing != null && existing.status == "Pending") {
+                            dao.updateDurationAndStatus(
+                                existing.phone, existing.calledAt,
+                                if (existing.duration > 0) existing.duration else record.duration,
+                                "Connected"
+                            )
+                            FirestoreSource.saveCallRecord(existing.copy(status = "Connected"))
+                            Log.d("CallPopupActivity", "Popup dismissed — auto-marked as Connected")
+                        }
+                    } catch (e: Exception) {
+                        Log.w("CallPopupActivity", "Auto-Connected update failed: ${e.message}")
+                    }
+                }
                 finish()
             }
         }
@@ -522,8 +579,14 @@ class CallPopupActivity : AppCompatActivity() {
         waDialog.show()
     }
     private fun sendWhatsApp(phone: String, message: String) {
-        val clean     = phone.filter { it.isDigit() }
-        val fullPhone = if (clean.startsWith("91") && clean.length == 12) clean else "91$clean"
+        val clean = phone.filter { it.isDigit() }
+        // Only add 91 prefix for 10-digit Indian numbers (avoid double-prefix)
+        val fullPhone = when {
+            clean.length == 10                              -> "91$clean"          // Standard Indian mobile
+            clean.length == 12 && clean.startsWith("91")   -> clean               // Already has +91
+            clean.length == 11 && clean.startsWith("0")    -> "91${clean.drop(1)}"// Landline-style 0XXXXXXXXXX
+            else                                           -> clean               // International / unknown — use as-is
+        }
         try {
             val encoded = java.net.URLEncoder.encode(message, "UTF-8")
             val intent = Intent(Intent.ACTION_VIEW).apply {
@@ -658,6 +721,8 @@ class CallPopupActivity : AppCompatActivity() {
     override fun finish() {
         val lead = CallManager.currentLead
         if (lead != null && lead.name == "Manual Dial" && !isFinishing) {
+            // Clear FIRST to prevent recursive finish() → infinite loop
+            CallManager.currentLead = null
             showSaveLeadEndDialog(lead)
         } else {
             // Pop the current call (the one that was just completed/marked/skipped)
@@ -678,7 +743,7 @@ class CallPopupActivity : AppCompatActivity() {
                     val mainIntent = Intent(this, MainActivity::class.java).apply {
                         flags = Intent.FLAG_ACTIVITY_NEW_TASK or
                                 Intent.FLAG_ACTIVITY_SINGLE_TOP or
-                                Intent.FLAG_ACTIVITY_REORDER_TO_FRONT
+                                Intent.FLAG_ACTIVITY_CLEAR_TOP
                     }
                     startActivity(mainIntent)
                 } catch (e: Exception) {
@@ -778,6 +843,12 @@ class CallPopupActivity : AppCompatActivity() {
             val result = GeminiCallSummarizer.generateSummary(record, audioFile, context = this@CallPopupActivity)
 
             withContext(Dispatchers.Main) {
+                // Guard: do NOT show dialog if Activity is already finishing/destroyed
+                // Prevents BadTokenException (window already destroyed)
+                if (isFinishing || isDestroyed) {
+                    progressDialog.dismiss()
+                    return@withContext
+                }
                 progressDialog.dismiss()
 
                 val dialogView = layoutInflater.inflate(R.layout.dialog_ai_summary, null)
@@ -791,5 +862,14 @@ class CallPopupActivity : AppCompatActivity() {
                     .show()
             }
         }
+    }
+
+    override fun onDestroy() {
+        isActivityActive = false
+        super.onDestroy()
+    }
+
+    companion object {
+        @Volatile var isActivityActive = false
     }
 }

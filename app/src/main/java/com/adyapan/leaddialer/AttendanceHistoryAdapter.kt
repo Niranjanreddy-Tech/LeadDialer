@@ -1,5 +1,6 @@
 package com.adyapan.leaddialer
 
+import android.graphics.Bitmap
 import android.graphics.BitmapFactory
 import android.graphics.Color
 import android.util.Base64
@@ -13,6 +14,36 @@ import androidx.recyclerview.widget.ListAdapter
 import androidx.recyclerview.widget.RecyclerView
 import android.content.res.ColorStateList
 import androidx.appcompat.app.AlertDialog
+
+// Downscales a byte array to at most reqWidth x reqHeight to prevent OOM
+private fun decodeSampledBitmap(data: ByteArray, reqWidth: Int = 512, reqHeight: Int = 512): Bitmap? {
+    return try {
+        // First pass: get original dimensions without allocating memory
+        val options = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+        BitmapFactory.decodeByteArray(data, 0, data.size, options)
+
+        // Calculate inSampleSize (power of 2) to scale down to reqWidth x reqHeight
+        var inSampleSize = 1
+        val (rawHeight, rawWidth) = options.outHeight to options.outWidth
+        if (rawHeight > reqHeight || rawWidth > reqWidth) {
+            val halfHeight = rawHeight / 2
+            val halfWidth  = rawWidth  / 2
+            while ((halfHeight / inSampleSize) >= reqHeight && (halfWidth / inSampleSize) >= reqWidth) {
+                inSampleSize *= 2
+            }
+        }
+
+        // Second pass: decode scaled-down bitmap
+        BitmapFactory.Options().apply {
+            this.inSampleSize = inSampleSize
+        }.let { opts ->
+            BitmapFactory.decodeByteArray(data, 0, data.size, opts)
+        }
+    } catch (e: OutOfMemoryError) {
+        null // return null if still OOM — caller handles it gracefully
+    }
+}
+
 
 data class AttendanceHistoryItem(
     val dateKey: String,
@@ -143,11 +174,12 @@ class AttendanceHistoryAdapter : ListAdapter<AttendanceHistoryItem, AttendanceHi
 
         if (!item.checkInSelfieBase64.isNullOrBlank()) {
             try {
-                val decodedString = Base64.decode(item.checkInSelfieBase64, Base64.DEFAULT)
-                val decodedByte = BitmapFactory.decodeByteArray(decodedString, 0, decodedString.size)
-                imgIn.setImageBitmap(decodedByte)
+                val decodedBytes = Base64.decode(item.checkInSelfieBase64, Base64.DEFAULT)
+                val bmp = decodeSampledBitmap(decodedBytes) // downscaled to max 512x512
+                if (bmp != null) imgIn.setImageBitmap(bmp)
+                else { imgIn.visibility = View.GONE; tvIn.visibility = View.GONE }
             } catch (e: Exception) {
-                e.printStackTrace()
+                imgIn.visibility = View.GONE; tvIn.visibility = View.GONE
             }
         } else {
             imgIn.visibility = View.GONE
@@ -156,11 +188,12 @@ class AttendanceHistoryAdapter : ListAdapter<AttendanceHistoryItem, AttendanceHi
 
         if (!item.checkOutSelfieBase64.isNullOrBlank()) {
             try {
-                val decodedString = Base64.decode(item.checkOutSelfieBase64, Base64.DEFAULT)
-                val decodedByte = BitmapFactory.decodeByteArray(decodedString, 0, decodedString.size)
-                imgOut.setImageBitmap(decodedByte)
+                val decodedBytes = Base64.decode(item.checkOutSelfieBase64, Base64.DEFAULT)
+                val bmp = decodeSampledBitmap(decodedBytes) // downscaled to max 512x512
+                if (bmp != null) imgOut.setImageBitmap(bmp)
+                else { imgOut.visibility = View.GONE; tvOut.visibility = View.GONE }
             } catch (e: Exception) {
-                e.printStackTrace()
+                imgOut.visibility = View.GONE; tvOut.visibility = View.GONE
             }
         } else {
             imgOut.visibility = View.GONE
@@ -170,7 +203,12 @@ class AttendanceHistoryAdapter : ListAdapter<AttendanceHistoryItem, AttendanceHi
         AlertDialog.Builder(context)
             .setTitle("Selfies on ${item.date}")
             .setView(dialogView)
-            .setPositiveButton("Close") { d, _ -> d.dismiss() }
+            .setPositiveButton("Close") { d, _ ->
+                // Release bitmaps from ImageViews when dialog closes to free RAM
+                imgIn.setImageBitmap(null)
+                imgOut.setImageBitmap(null)
+                d.dismiss()
+            }
             .show()
     }
 

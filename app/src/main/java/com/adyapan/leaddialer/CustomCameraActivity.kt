@@ -74,6 +74,7 @@ class CustomCameraActivity : AppCompatActivity() {
         cameraExecutor = Executors.newSingleThreadExecutor()
 
         // Get the output Uri passed by the launcher
+        @Suppress("DEPRECATION")
         outputUri = intent.getParcelableExtra(MediaStore.EXTRA_OUTPUT)
         if (outputUri == null) {
             Toast.makeText(this, "Output URI is missing!", Toast.LENGTH_SHORT).show()
@@ -96,30 +97,34 @@ class CustomCameraActivity : AppCompatActivity() {
         startCamera()
     }
 
+    companion object {
+        const val RESULT_FALLBACK_SYSTEM_CAMERA = Activity.RESULT_FIRST_USER + 10
+    }
+
     private fun startCamera() {
         val cameraProviderFuture = ProcessCameraProvider.getInstance(this)
 
         cameraProviderFuture.addListener({
-            val cameraProvider: ProcessCameraProvider = cameraProviderFuture.get()
-
-            // Preview usecase
-            val preview = Preview.Builder()
-                .build()
-                .also {
-                    it.setSurfaceProvider(previewView.surfaceProvider)
-                }
-
-            // ImageCapture usecase
-            imageCapture = ImageCapture.Builder()
-                .setCaptureMode(ImageCapture.CAPTURE_MODE_MINIMIZE_LATENCY)
-                .build()
-
-            // Select front or back camera dynamically
-            val cameraSelector = CameraSelector.Builder()
-                .requireLensFacing(lensFacing)
-                .build()
-
             try {
+                val cameraProvider: ProcessCameraProvider = cameraProviderFuture.get()
+
+                // Preview usecase
+                val preview = Preview.Builder()
+                    .build()
+                    .also {
+                        it.setSurfaceProvider(previewView.surfaceProvider)
+                    }
+
+                // ImageCapture usecase
+                imageCapture = ImageCapture.Builder()
+                    .setCaptureMode(ImageCapture.CAPTURE_MODE_MINIMIZE_LATENCY)
+                    .build()
+
+                // Select front or back camera dynamically
+                val cameraSelector = CameraSelector.Builder()
+                    .requireLensFacing(lensFacing)
+                    .build()
+
                 // Unbind usecases before rebinding
                 cameraProvider.unbindAll()
 
@@ -129,8 +134,10 @@ class CustomCameraActivity : AppCompatActivity() {
                 )
 
             } catch (exc: Exception) {
-                Log.e(TAG, "Use case binding failed", exc)
-                Toast.makeText(this, "Failed to initialize camera: ${exc.message}", Toast.LENGTH_SHORT).show()
+                Log.e(TAG, "Use case binding failed, signaling fallback to system camera", exc)
+                Toast.makeText(this, "Opening standard camera...", Toast.LENGTH_SHORT).show()
+                setResult(RESULT_FALLBACK_SYSTEM_CAMERA)
+                finish()
             }
 
         }, ContextCompat.getMainExecutor(this))

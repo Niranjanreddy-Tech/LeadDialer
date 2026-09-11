@@ -26,12 +26,12 @@ object GeminiCallSummarizer {
 
     fun getApiKey(context: Context?): String {
         if (context == null) return ""
-        val prefs = context.getSharedPreferences("app_prefs", Context.MODE_PRIVATE)
+        val prefs = LoginPage.getEncryptedPrefs(context)
         return prefs.getString("gemini_api_key", "") ?: ""
     }
 
     fun setApiKey(context: Context, key: String) {
-        context.getSharedPreferences("app_prefs", Context.MODE_PRIVATE)
+        LoginPage.getEncryptedPrefs(context)
             .edit()
             .putString("gemini_api_key", key.trim())
             .apply()
@@ -39,8 +39,9 @@ object GeminiCallSummarizer {
 
     /** Clear cached key — called when API returns 401/403 (expired token) */
     private fun clearCachedKey(context: Context?) {
-        context?.getSharedPreferences("app_prefs", Context.MODE_PRIVATE)
-            ?.edit()?.remove("gemini_api_key")?.apply()
+        if (context == null) return
+        LoginPage.getEncryptedPrefs(context)
+            .edit().remove("gemini_api_key").apply()
         Log.w(TAG, "Cached API key cleared due to auth error")
     }
 
@@ -97,7 +98,7 @@ object GeminiCallSummarizer {
             return@withContext fallbackSummary(record, 0, "No API key configured")
         }
 
-        val isOAuthToken = apiKey.startsWith("AQ.") || apiKey.startsWith("ya29.")
+        val isOAuthToken = apiKey.startsWith("ya29.")
         val urlString = if (isOAuthToken) {
             "https://generativelanguage.googleapis.com/v1beta/models/gemini-2.0-flash:generateContent"
         } else {
@@ -132,7 +133,7 @@ object GeminiCallSummarizer {
             partsArray.put(JSONObject().put("text", promptText))
 
             // 2. Audio part if audio file exists and is readable (< 15MB)
-            if (audioFile != null && audioFile.exists() && audioFile.length() in 1000..(15 * 1024 * 1024)) {
+            if (audioFile != null && audioFile.exists() && audioFile.length() in 200..(15 * 1024 * 1024)) {
                 try {
                     val audioBytes = audioFile.readBytes()
                     val base64Audio = Base64.encodeToString(audioBytes, Base64.NO_WRAP)
@@ -156,6 +157,8 @@ object GeminiCallSummarizer {
                 setRequestProperty("Content-Type", "application/json; charset=utf-8")
                 if (isOAuthToken) {
                     setRequestProperty("Authorization", "Bearer $apiKey")
+                } else {
+                    setRequestProperty("x-goog-api-key", apiKey)
                 }
                 doOutput = true
                 connectTimeout = 30000
@@ -253,6 +256,7 @@ object GeminiCallSummarizer {
 
         val top3 = """
             1. [Customer Intent]: Prospect $nameOrPhone engaged in a $durationFormatted call session.
+           
             2. [Discussion & Status]: Call categorized as '$statusStr'. Representative Note: "$noteStr".
             3. [Follow-up Action]: Initiate scheduled CRM follow-up action based on '$statusStr' workflow rules.
         """.trimIndent()

@@ -101,9 +101,9 @@ class IslandNavBar @JvmOverloads constructor(
             if (isSelected) {
                 icon.alpha = 1f
                 label?.alpha = 1f
-                label?.setTextColor(0xFFFF6A00.toInt()) // Brand Orange
-                icon.setColorFilter(0xFFFF6A00.toInt()) // Brand Orange
-                highlight?.setBackgroundResource(R.drawable.bg_nav_bubble_circle)
+                label?.setTextColor(0xFF5856D6.toInt()) // Flutter Purple (#5856D6)
+                icon.setColorFilter(0xFF5856D6.toInt()) // Flutter Purple (#5856D6)
+                highlight?.setBackgroundResource(R.drawable.bg_nav_bubble_purple)
                 highlight?.elevation = 0f // Flat, clean Material-inspired bubble
 
                 if (animate) {
@@ -120,8 +120,8 @@ class IslandNavBar @JvmOverloads constructor(
             } else {
                 icon.alpha = 0.7f // Elegant, soft contrast for inactive items
                 label?.alpha = 0.7f
-                label?.setTextColor(0xFF8A8A8F.toInt()) // Neutral slate grey
-                icon.setColorFilter(0xFF8A8A8F.toInt())
+                label?.setTextColor(0xFFAEAEB2.toInt()) // Flutter light gray (#AEAEB2)
+                icon.setColorFilter(0xFFAEAEB2.toInt())
                 highlight?.setBackgroundResource(0)
                 highlight?.elevation = 0f
 

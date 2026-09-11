@@ -11,7 +11,7 @@ plugins {
 }
 
 val keystorePropertiesFile = rootProject.file("keystore.properties")
-val keystoreProperties = Properties() // Now it works directly
+val keystoreProperties = Properties()
 if (keystorePropertiesFile.exists()) {
     keystoreProperties.load(keystorePropertiesFile.inputStream())
 }
@@ -26,8 +26,8 @@ android {
         applicationId = "com.adyapan.leaddialer"
         minSdk = 26
         targetSdk = 36
-        versionCode = 13
-        versionName = "1.1.3"
+        versionCode = 23
+        versionName = "1.2.3"
 
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
 
@@ -68,11 +68,25 @@ android {
                 getDefaultProguardFile("proguard-android-optimize.txt"),
                 "proguard-rules.pro"
             )
+            // Native debug symbols level for Play Console warning suppression
+            ndk {
+                debugSymbolLevel = "SYMBOL_TABLE"
+            }
+            // Crashlytics: disable build-time network uploads (no DNS call to googleapis.com)
+            firebaseCrashlytics {
+                mappingFileUploadEnabled  = false
+                nativeSymbolUploadEnabled = false
+            }
         }
         debug {
             // Keep minify disabled in debug for faster builds
             isMinifyEnabled   = false
             isShrinkResources = false
+            // Crashlytics: disable build-time network uploads (no DNS call to googleapis.com)
+            firebaseCrashlytics {
+                mappingFileUploadEnabled  = false
+                nativeSymbolUploadEnabled = false
+            }
         }
     }
 
@@ -187,7 +201,4 @@ dependencies {
     implementation("androidx.camera:camera-camera2:$cameraxVersion")
     implementation("androidx.camera:camera-lifecycle:$cameraxVersion")
     implementation("androidx.camera:camera-view:$cameraxVersion")
-
-    // ML Kit — Face Detection for selfie attendance liveness check (on-device, no internet)
-    implementation("com.google.mlkit:face-detection:16.1.7")
 }

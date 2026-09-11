@@ -1,6 +1,7 @@
 package com.adyapan.leaddialer
 
 import android.os.Bundle
+import android.util.Log
 import android.view.LayoutInflater
 import android.view.View
 import android.view.ViewGroup
@@ -20,6 +21,7 @@ import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.ComposeView
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.font.Font
 import androidx.compose.ui.text.font.FontFamily
@@ -39,6 +41,7 @@ import java.text.SimpleDateFormat
 import java.util.Calendar
 import java.util.Date
 import java.util.Locale
+
 
 class AdminCallHistoryFragment : Fragment() {
 
@@ -63,6 +66,9 @@ class AdminCallHistoryFragment : Fragment() {
 
     private var rtdbListener: ValueEventListener? = null
     private var rtdbRef: com.google.firebase.database.DatabaseReference? = null
+    private var currentLimit = 100  // Start with last 100 records
+    private var loadMoreState = mutableStateOf(false)    // true when loading more
+    private var hasMoreState  = mutableStateOf(false)    // true when more records available
 
     override fun onCreateView(
         inflater: LayoutInflater, container: ViewGroup?, savedInstanceState: Bundle?
@@ -73,7 +79,14 @@ class AdminCallHistoryFragment : Fragment() {
         val cachedRecordsState = mutableStateListOf<CallRecord>()
         val isLoadingState = mutableStateOf(true)
 
-        if (userId.isNotBlank()) {
+        fun attachListener() {
+            rtdbListener?.let { rtdbRef?.removeEventListener(it) }
+
+            if (userId.isBlank()) {
+                isLoadingState.value = false
+                return
+            }
+
             val ref = FirebaseDatabase.getInstance().getReference("callRecords").child(userId)
             rtdbRef = ref
 
@@ -89,33 +102,51 @@ class AdminCallHistoryFragment : Fragment() {
                                 status   = map["status"]?.toString()   ?: "Not Connected",
                                 duration = (map["duration"] as? Number)?.toLong() ?: 0L,
                                 calledAt = (map["calledAt"] as? Number)?.toLong() ?: 0L,
-                                note     = map["note"]?.toString()     ?: ""  // Custom employee note
+                                note     = map["note"]?.toString()     ?: ""
                             )
                         }.getOrNull()
                     }
 
-                    val deduped = records.groupBy { rec ->
-                        val cleanPhone = rec.phone.filter { it.isDigit() }.takeLast(10)
-                        val timeBucket = (rec.calledAt / 300_000L) * 300_000L
-                        val phoneKey   = if (cleanPhone.isBlank()) rec.phone else cleanPhone
-                        "${phoneKey}_$timeBucket"
-                    }.values.map { group ->
-                        group.maxByOrNull { it.duration } ?: group.first()
-                    }.sortedByDescending { it.calledAt }
+                    // ── Deduplication: Group by Phone + 10-second time window ──────
+                    val deduped = records
+                        .groupBy { rec ->
+                            val cleanPhone = rec.phone.filter(Char::isDigit).takeLast(10)
+                            val timeBucket = (rec.calledAt / 10_000L) * 10_000L
+                            if (cleanPhone.isNotBlank()) "${cleanPhone}_$timeBucket" else "${rec.calledAt}"
+                        }
+                        .values
+                        .map { group ->
+                            val withPhone = group.filter {
+                                it.phone.filter(Char::isDigit).length >= 7
+                            }
+                            when {
+                                withPhone.size == 1 -> withPhone.first()
+                                withPhone.size > 1  -> withPhone.maxByOrNull { it.duration }!!
+                                else                -> group.maxByOrNull { it.duration } ?: group.first()
+                            }
+                        }
+                        .sortedByDescending { it.calledAt }
 
                     cachedRecordsState.clear()
                     cachedRecordsState.addAll(deduped)
+
+                    hasMoreState.value  = false
+                    loadMoreState.value = false
                     isLoadingState.value = false
                 }
 
                 override fun onCancelled(error: DatabaseError) {
                     isLoadingState.value = false
+                    loadMoreState.value  = false
                 }
             }
 
             rtdbListener = listener
             ref.addValueEventListener(listener)
         }
+
+        // Attach live listener for all employee call records
+        attachListener()
 
         return ComposeView(requireContext()).apply {
             setContent {
@@ -128,12 +159,19 @@ class AdminCallHistoryFragment : Fragment() {
                         getWindowRecords = { all, date -> getWindowRecordsForDate(all, date) },
                         getDayHeaderStr = { ts -> getDayHeader(ts) },
                         formatDurationShortStr = { sec -> formatDurationShort(sec) },
-                        buildDisplayListItems = { sorted -> buildDisplayList(sorted) }
+                        buildDisplayListItems = { sorted -> buildDisplayList(sorted) },
+                        hasMore = hasMoreState.value,
+                        isLoadingMore = loadMoreState.value,
+                        onLoadMore = {
+                            loadMoreState.value = true
+                            attachListener()
+                        }
                     )
                 }
             }
         }
     }
+
 
     override fun onResume() {
         super.onResume()
@@ -383,7 +421,10 @@ fun AdminCallHistoryScreen(
     getWindowRecords: (List<CallRecord>, Long) -> List<CallRecord>,
     getDayHeaderStr: (Long) -> String,
     formatDurationShortStr: (Long) -> String,
-    buildDisplayListItems: (List<CallRecord>) -> List<CallHistoryItem>
+    buildDisplayListItems: (List<CallRecord>) -> List<CallHistoryItem>,
+    hasMore: Boolean = false,
+    isLoadingMore: Boolean = false,
+    onLoadMore: () -> Unit = {}
 ) {
     var currentSummaryDate by remember { mutableStateOf(System.currentTimeMillis()) }
 
@@ -489,7 +530,16 @@ fun AdminCallHistoryScreen(
                             fontFamily = NunitoFamily,
                             modifier = Modifier
                                 .clip(RoundedCornerShape(6.dp))
-                                .clickable { currentSummaryDate += 24 * 60 * 60 * 1000L }
+                                .clickable {
+                                    // Block navigation to future dates
+                                    val todayStart = Calendar.getInstance().apply {
+                                        set(Calendar.HOUR_OF_DAY, 0); set(Calendar.MINUTE, 0)
+                                        set(Calendar.SECOND, 0); set(Calendar.MILLISECOND, 0)
+                                    }.timeInMillis
+                                    if (currentSummaryDate < todayStart) {
+                                        currentSummaryDate += 24 * 60 * 60 * 1000L
+                                    }
+                                }
                                 .padding(6.dp)
                         )
                     }
@@ -582,6 +632,35 @@ fun AdminCallHistoryScreen(
                             }
                         }
                     }
+                    // ── Load More Button ──────────────────────────────────────
+                    if (hasMore) {
+                        item {
+                            Box(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(vertical = 12.dp),
+                                contentAlignment = Alignment.Center
+                            ) {
+                                if (isLoadingMore) {
+                                    CircularProgressIndicator(
+                                        color = Color(0xFFFF6A00),
+                                        modifier = Modifier.size(28.dp),
+                                        strokeWidth = 3.dp
+                                    )
+                                } else {
+                                    TextButton(onClick = onLoadMore) {
+                                        Text(
+                                            text = "Load More Records",
+                                            color = Color(0xFFFF6A00),
+                                            fontFamily = NunitoFamily,
+                                            fontWeight = FontWeight.Bold,
+                                            fontSize = 14.sp
+                                        )
+                                    }
+                                }
+                            }
+                        }
+                    }
                 }
             }
         }
@@ -631,16 +710,18 @@ fun SummaryStatBox(
 @Composable
 fun HistoryCallLogCard(record: CallRecord) {
     val durationText = CallManager.formatDuration(record.duration)
-    val callTime = SimpleDateFormat("hh:mm a", Locale.getDefault()).format(Date(record.calledAt))
+    val callTime = SimpleDateFormat("hh:mm a", Locale.US).format(Date(record.calledAt))
 
     val statusColor = when (record.status) {
         "Connected"      -> Color(0xFF0D9488)
         "Interested"     -> Color(0xFF2563EB)
         "Wrong Number"   -> Color(0xFFDC2626)
+        "Not Connected"  -> Color(0xFFEA580C)   // Orange-red — distinct from Wrong Number
         "Busy"           -> Color(0xFF9333EA)
         "Not Interested" -> Color(0xFF64748B)
         "Pending"        -> Color(0xFFD97706)
-        "Custom"         -> Color(0xFFD97706)
+        "Custom"         -> Color(0xFF0369A1)
+        "SalesDone"      -> Color(0xFF16A34A)
         else             -> Color(0xFF475569)
     }
 
@@ -696,13 +777,41 @@ fun HistoryCallLogCard(record: CallRecord) {
                 }
             }
 
+            val context = LocalContext.current
             var showSummaryDialog by remember { mutableStateOf(false) }
+            var currentSummary by remember(record.id, record.aiSummary) { mutableStateOf(record.aiSummary) }
+            var currentFullDetails by remember(record.id, record.aiFullDetails) { mutableStateOf(record.aiFullDetails) }
+            var isGeneratingAi by remember { mutableStateOf(false) }
 
             if (showSummaryDialog) {
+                LaunchedEffect(record.id) {
+                    if (currentSummary.isBlank()) {
+                        isGeneratingAi = true
+                        val audioFile = CallAudioRecorder.getLatestRecording(context, record.phone)
+                        val result = GeminiCallSummarizer.generateSummary(record, audioFile, context = context)
+                        currentSummary = result.aiSummary
+                        currentFullDetails = result.aiFullDetails
+                        isGeneratingAi = false
+                        try {
+                            val updatedRecord = record.copy(aiSummary = result.aiSummary, aiFullDetails = result.aiFullDetails)
+                            FirestoreSource.saveCallRecord(updatedRecord)
+                        } catch (e: Exception) {
+
+                            Log.w("AdminCallHistory", "Failed to auto-save generated AI summary: ${e.message}")
+                        }
+                    }
+                }
+
                 AlertDialog(
                     onDismissRequest = { showSummaryDialog = false },
                     title = {
-                        Text("✨ AI Call Summary", fontWeight = FontWeight.Bold, color = Color(0xFF6B21A8))
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            Text("✨ AI Call Summary", fontWeight = FontWeight.Bold, color = Color(0xFF6B21A8))
+                            if (isGeneratingAi) {
+                                Spacer(modifier = Modifier.width(8.dp))
+                                CircularProgressIndicator(modifier = Modifier.size(16.dp), color = Color(0xFF6B21A8), strokeWidth = 2.dp)
+                            }
+                        }
                     },
                     text = {
                         Column(modifier = Modifier.verticalScroll(rememberScrollState())) {
@@ -715,7 +824,7 @@ fun HistoryCallLogCard(record: CallRecord) {
                                     Text("📌 TOP 3 KEY TAKEAWAYS", fontWeight = FontWeight.Bold, fontSize = 13.sp, color = Color(0xFF6B21A8))
                                     Spacer(modifier = Modifier.height(6.dp))
                                     Text(
-                                        text = record.aiSummary.ifBlank {
+                                        text = if (isGeneratingAi) "Generating AI analysis from call recording & metadata..." else currentSummary.ifBlank {
                                             "1. Intent: Contacted prospect (${record.status}).\n2. Discussion: Call duration ${CallManager.formatDuration(record.duration)}.\n3. Action: Follow up required."
                                         },
                                         fontSize = 12.sp,
@@ -733,12 +842,12 @@ fun HistoryCallLogCard(record: CallRecord) {
                                     Text("📄 FULL CALL DISCUSSION DETAILS", fontWeight = FontWeight.Bold, fontSize = 13.sp, color = Color(0xFF1F2937))
                                     Spacer(modifier = Modifier.height(6.dp))
                                     Text(
-                                        text = record.aiFullDetails.ifBlank {
+                                        text = if (isGeneratingAi) "Analyzing audio stream & generating breakdown..." else currentFullDetails.ifBlank {
                                             "Call conducted with ${record.name.ifBlank { record.phone }}. Total duration: ${CallManager.formatDuration(record.duration)}. Note: ${record.note.ifBlank { "N/A" }}"
                                         },
                                         fontSize = 12.sp,
                                         color = Color(0xFF4B5563)
-                                    )
+                                     )
                                 }
                             }
                         }

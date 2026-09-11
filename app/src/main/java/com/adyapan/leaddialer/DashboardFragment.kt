@@ -1,12 +1,10 @@
 package com.adyapan.leaddialer
 
-import android.app.AlertDialog
 import android.os.Bundle
-import android.text.InputType
+import android.util.Log
 import android.view.LayoutInflater
 import android.view.View
 import android.view.ViewGroup
-import android.widget.EditText
 import androidx.compose.animation.*
 import androidx.compose.animation.core.*
 import androidx.compose.foundation.*
@@ -15,10 +13,6 @@ import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.Edit
-import androidx.compose.material.icons.filled.Notifications
-import androidx.compose.material.icons.filled.Star
-import androidx.compose.material.icons.filled.TrendingUp
 import androidx.compose.material.icons.filled.Menu
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
@@ -27,15 +21,10 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.scale
-import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.ColorFilter
-import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.ComposeView
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.painterResource
-import androidx.compose.ui.text.font.Font
-import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
@@ -50,15 +39,11 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.fragment.app.Fragment
 import androidx.lifecycle.ViewModelProvider
-import androidx.lifecycle.lifecycleScope
 import com.google.firebase.auth.FirebaseAuth
-import com.google.firebase.database.DataSnapshot
-import com.google.firebase.database.DatabaseError
-import com.google.firebase.database.FirebaseDatabase
-import com.google.firebase.database.ValueEventListener
 import com.google.firebase.firestore.FirebaseFirestore
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.tasks.await
 import java.text.SimpleDateFormat
 import java.util.*
 
@@ -94,7 +79,8 @@ class DashboardFragment : Fragment() {
         viewModel.refreshStats()
         viewModel.loadTargets()
         // Milky-white status bar for light dashboard
-        requireActivity().window.statusBarColor = android.graphics.Color.parseColor("#F8F8F5")
+        @Suppress("DEPRECATION")
+        requireActivity().window.statusBarColor = android.graphics.Color.WHITE
         androidx.core.view.WindowInsetsControllerCompat(
             requireActivity().window, requireActivity().window.decorView
         ).isAppearanceLightStatusBars = true
@@ -103,7 +89,8 @@ class DashboardFragment : Fragment() {
     override fun onPause() {
         super.onPause()
         // Restore milky-white status bar for other screens
-        requireActivity().window.statusBarColor = android.graphics.Color.parseColor("#F8F8F5")
+        @Suppress("DEPRECATION")
+        requireActivity().window.statusBarColor = android.graphics.Color.WHITE
         androidx.core.view.WindowInsetsControllerCompat(
             requireActivity().window, requireActivity().window.decorView
         ).isAppearanceLightStatusBars = true
@@ -135,26 +122,48 @@ fun DashboardScreen(
     var showAnnouncementsDialog by remember { mutableStateOf(false) }
     val announcementsList = remember { mutableStateListOf<Map<String, Any>>() }
 
-    // Fetch announcements from Firestore
-    DisposableEffect(Unit) {
-        val listener = FirebaseFirestore.getInstance()
-            .collection("announcements")
-            .orderBy("createdAt", com.google.firebase.firestore.Query.Direction.DESCENDING)
-            .limit(10)
-            .addSnapshotListener { snap, _ ->
-                if (snap != null) {
-                    announcementsList.clear()
-                    for (doc in snap.documents) {
+    // Fetch announcements from Firestore ON-DEMAND only when user opens the dialog (saves 100% continuous listener reads)
+    LaunchedEffect(showAnnouncementsDialog) {
+        if (showAnnouncementsDialog) {
+            val prefs = context.getSharedPreferences("app_lang_prefs", android.content.Context.MODE_PRIVATE)
+            val userLang = prefs.getString("preferred_lang", "en") ?: "en"
+
+            try {
+                val snap = FirebaseFirestore.getInstance()
+                    .collection("announcements")
+                    .orderBy("createdAt", com.google.firebase.firestore.Query.Direction.DESCENDING)
+                    .limit(20)
+                    .get()
+                    .await()
+
+                announcementsList.clear()
+                for (doc in snap.documents) {
+                    @Suppress("UNCHECKED_CAST")
+                    val targetLangs = (doc.get("targetLangs") as? List<String>)
+                    val targetLangOld = doc.getString("targetLang")
+
+                    val shouldShow = when {
+                        targetLangs != null -> targetLangs.contains("all") ||
+                                targetLangs.any { it.equals(userLang, ignoreCase = true) }
+                        targetLangOld != null -> targetLangOld == "all" ||
+                                targetLangOld.equals(userLang, ignoreCase = true)
+                        else -> true
+                    }
+                    if (shouldShow) {
+                        @Suppress("UNCHECKED_CAST")
+                        val translations = doc.get("translations") as? Map<String, String>
+                        val textToShow = translations?.get(userLang) ?: doc.getString("text") ?: ""
+
                         announcementsList.add(mapOf(
-                            "id" to doc.id,
-                            "text" to (doc.getString("text") ?: ""),
-                            "createdAt" to (doc.getLong("createdAt") ?: 0L)
+                            "id"        to doc.id,
+                            "text"      to textToShow,
+                            "createdAt" to (doc.getLong("createdAt") ?: doc.getLong("timestamp") ?: 0L)
                         ))
                     }
                 }
+            } catch (e: Exception) {
+                Log.w("DashboardFragment", "Failed to fetch announcements: ${e.message}")
             }
-        onDispose {
-            listener.remove()
         }
     }
 
@@ -173,10 +182,10 @@ fun DashboardScreen(
     val greeting = remember {
         val hour = Calendar.getInstance().get(Calendar.HOUR_OF_DAY)
         when (hour) {
-            in 0..11 -> "Good Morning 🌅"
-            in 12..16 -> "Good Afternoon ☀️"
-            in 17..20 -> "Good Evening 🌇"
-            else -> "Good Night 🌙"
+            in 0..11 -> "Good Morning"
+            in 12..16 -> "Good Afternoon"
+            in 17..20 -> "Good Evening"
+            else -> "Good Night"
         }
     }
 
@@ -323,30 +332,29 @@ fun DashboardScreen(
     val todayDateStr = remember { SimpleDateFormat("dd/MM/yyyy", Locale.getDefault()).format(Date()) }
     val expectedSales by viewModel.expectedSales.observeAsState(0)
     val adminTarget by viewModel.adminTarget.observeAsState("Not Set")
+    var showEditExpectedSalesDialog by remember { mutableStateOf(false) }
 
     // Thought of the Day
     var thoughtText by remember { mutableStateOf("Believe you can and you're halfway there.") }
     var thoughtAuthor by remember { mutableStateOf("Theodore Roosevelt") }
 
-    // Fetch data from Firestore/RTDB
-    DisposableEffect(uid) {
+    // Fetch Thought of the Day ONCE on dashboard open (saves continuous document reads)
+    LaunchedEffect(uid) {
         if (uid != null) {
-            // Firestore Thought of the Day Listener
-            val totdListener = FirebaseFirestore.getInstance()
-                .collection("settings")
-                .document("thoughtOfTheDay")
-                .addSnapshotListener { snap, _ ->
-                    if (snap != null && snap.exists()) {
-                        snap.getString("text")?.let { thoughtText = it }
-                        snap.getString("author")?.let { thoughtAuthor = it }
-                    }
-                }
+            try {
+                val doc = FirebaseFirestore.getInstance()
+                    .collection("settings")
+                    .document("thoughtOfTheDay")
+                    .get()
+                    .await()
 
-            onDispose {
-                totdListener?.remove()
+                if (doc != null && doc.exists()) {
+                    doc.getString("text")?.let { thoughtText = it }
+                    doc.getString("author")?.let { thoughtAuthor = it }
+                }
+            } catch (e: Exception) {
+                Log.w("DashboardFragment", "Failed to fetch thought of day: ${e.message}")
             }
-        } else {
-            onDispose {}
         }
     }
 
@@ -368,9 +376,7 @@ fun DashboardScreen(
             .fillMaxSize()
             .background(bgSecondaryColor)
     ) {
-        // ── INACTIVE LOCK OVERLAY ─────────────────────────────────────────
-        // When employee is inactive, block the entire app with a lock screen.
-        // They cannot navigate, call, or use anything until they go Active.
+
         if (workStatus == "inactive") {
             Box(
                 modifier = Modifier
@@ -441,7 +447,7 @@ fun DashboardScreen(
                 .verticalScroll(scrollState)
         ) {
 
-            // ── HERO HEADER ─────────────────────────────────────────
+
             Card(
                 shape = RoundedCornerShape(bottomStart = 24.dp, bottomEnd = 24.dp), // matched Flutter's 24.dp
                 colors = CardDefaults.cardColors(containerColor = Color.White),
@@ -485,46 +491,109 @@ fun DashboardScreen(
                             modifier = Modifier.weight(1f)
                         )
 
-                        // Right: Profile Avatar
-                        Box(
-                            modifier = Modifier
-                                .size(40.dp)
-                                .clip(CircleShape)
-                                .background(Color(0xFFF1F5F9))
-                                .clickable {
-                                    (context.findActivity() as? MainActivity)?.loadFragmentPublic(ProfileFragment(), "Profile")
-                                },
-                            contentAlignment = Alignment.Center
+                        // Right: Bell + Profile
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)
                         ) {
-                            Icon(
-                                painter = painterResource(id = R.drawable.ic_user),
-                                contentDescription = "Profile",
-                                tint = Color(0xFF475569),
-                                modifier = Modifier.size(20.dp)
-                            )
+                            // Notification Bell
+                            Box(
+                                modifier = Modifier
+                                    .size(40.dp)
+                                    .clip(CircleShape)
+                                    .background(Color(0xFFF1F5F9))
+                                    .clickable {
+                                        (context.findActivity() as? MainActivity)
+                                            ?.showNotificationsDialogPublic()
+                                    },
+                                contentAlignment = Alignment.Center
+                            ) {
+                                Icon(
+                                    painter = painterResource(id = R.drawable.ic_bell),
+                                    contentDescription = "Notifications",
+                                    tint = Color(0xFFFF6A00),
+                                    modifier = Modifier.size(22.dp)
+                                )
+                            }
+
+                            // Profile Avatar
+                            Box(
+                                modifier = Modifier
+                                    .size(40.dp)
+                                    .clip(CircleShape)
+                                    .background(Color(0xFFF1F5F9))
+                                    .clickable {
+                                        (context.findActivity() as? MainActivity)?.loadFragmentPublic(ProfileFragment(), "Profile")
+                                    },
+                                contentAlignment = Alignment.Center
+                            ) {
+                                Icon(
+                                    painter = painterResource(id = R.drawable.ic_user),
+                                    contentDescription = "Profile",
+                                    tint = Color(0xFF475569),
+                                    modifier = Modifier.size(20.dp)
+                                )
+                            }
                         }
                     }
 
                     Spacer(modifier = Modifier.height(20.dp))
-
-                    // Greeting and User Name (Kapish 👋)
+                    
                     Column(modifier = Modifier.fillMaxWidth()) {
                         Text(
                             text = greeting,
-                            color = Color(0xFFFF6A00),
-                            fontSize = 14.sp,
+                            color = Color(0xFFFF7A00),
+                            fontSize = 13.sp,
                             fontFamily = PoppinsFamily,
-                            fontWeight = FontWeight.Bold,
+                            fontWeight = FontWeight.SemiBold,
                             letterSpacing = 0.2.sp
                         )
-                        Spacer(modifier = Modifier.height(4.dp))
+                        Spacer(modifier = Modifier.height(2.dp))
                         Text(
                             text = "$displayName 👋",
-                            color = Color(0xFF0F172A),
-                            fontSize = 28.sp,
+                            color = Color(0xFF000000),
+                            fontSize = 26.sp,
                             fontFamily = PoppinsFamily,
                             fontWeight = FontWeight.ExtraBold,
                             letterSpacing = (-0.5).sp
+                        )
+                    }
+
+                    Spacer(modifier = Modifier.height(16.dp))
+
+                    // ── Status Toggle Pill ──────────────────────────────────
+                    val isActive = workStatus == "active"
+                    Row(
+                        modifier = Modifier
+                            .clip(RoundedCornerShape(50.dp))
+                            .background(if (isActive) Color(0xFFDCFCE7) else Color(0xFFFFE4E6))
+                            .clickable {
+                                if (isActive) showInactiveDialog = true
+                                else showActiveConfirm = true
+                            }
+                            .padding(horizontal = 14.dp, vertical = 8.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        // Status dot
+                        Box(
+                            modifier = Modifier
+                                .size(8.dp)
+                                .clip(CircleShape)
+                                .background(if (isActive) Color(0xFF16A34A) else Color(0xFFDC2626))
+                        )
+                        Text(
+                            text = if (isActive) "Active" else "Inactive",
+                            fontSize = 13.sp,
+                            fontFamily = PoppinsFamily,
+                            fontWeight = FontWeight.SemiBold,
+                            color = if (isActive) Color(0xFF15803D) else Color(0xFFB91C1C)
+                        )
+                        Text(
+                            text = if (isActive) "• Tap to go inactive" else "• Tap to go active",
+                            fontSize = 11.sp,
+                            fontFamily = PoppinsFamily,
+                            color = if (isActive) Color(0xFF4ADE80) else Color(0xFFF87171)
                         )
                     }
 
@@ -538,7 +607,6 @@ fun DashboardScreen(
                         MiniStat(value = totalLeads.toString(), label = "Total", modifier = Modifier.weight(1f))
                         MiniStat(value = totalCalled.toString(), label = "Called", modifier = Modifier.weight(1f))
                         MiniStat(value = busyCount.toString(), label = "Busy", modifier = Modifier.weight(1f))
-                        MiniStat(value = salesCount.toString(), label = "Sales", modifier = Modifier.weight(1f))
                     }
 
                     Spacer(modifier = Modifier.height(8.dp))
@@ -578,141 +646,147 @@ fun DashboardScreen(
                     .padding(horizontal = 16.dp)
                     .cleanCardEffect(isClickable = false)
             ) {
-                Column(
-                    modifier = Modifier.padding(18.dp)
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(16.dp),
+                    horizontalArrangement = Arrangement.spacedBy(12.dp)
                 ) {
-                    var showEditExpectedSalesDialog by remember { mutableStateOf(false) }
-
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.spacedBy(12.dp)
+                    // 1. Admin Target (Assigned by Admin)
+                    Box(
+                        modifier = Modifier
+                            .weight(1f)
+                            .clip(RoundedCornerShape(14.dp))
+                            .background(Color(0xFFEFF6FF))
+                            .border(1.dp, Color(0xFFDBEAFE), RoundedCornerShape(14.dp))
+                            .padding(14.dp)
                     ) {
-                        // Expected Sales (Solid White card with soft green tint)
-                        Box(
-                            modifier = Modifier
-                                .weight(1f)
-                                .clip(RoundedCornerShape(14.dp)) // matched Flutter corner radius 14
-                                .background(Color(0xFFECFDF5)) // matched Flutter background green
-                                .border(1.dp, Color(0xFFD1FAE5), RoundedCornerShape(14.dp)) // matched Flutter border green
-                                .padding(12.dp)
-                        ) {
-                            Column {
-                                Text(
-                                    text = "Expected Sales",
-                                    color = Color(0xFF047857),
-                                    fontSize = 10.sp,
-                                    fontFamily = PoppinsFamily,
-                                    fontWeight = FontWeight.Bold
-                                )
-                                Spacer(modifier = Modifier.height(4.dp))
-                                Row(verticalAlignment = Alignment.CenterVertically) {
-                                    Text(
-                                        text = expectedSales.toString(),
-                                        color = Color(0xFF065F46),
-                                        fontSize = 20.sp, // matched Flutter size 20
-                                        fontFamily = PoppinsFamily,
-                                        fontWeight = FontWeight.Bold,
-                                        modifier = Modifier.weight(1f)
-                                    )
-                                    Box(
-                                        modifier = Modifier
-                                            .size(28.dp)
-                                            .clip(CircleShape)
-                                            .background(Color(0xFFA7F3D0))
-                                            .clickable {
-                                                showEditExpectedSalesDialog = true
-                                            },
-                                        contentAlignment = Alignment.Center
-                                    ) {
-                                        Icon(
-                                            imageVector = Icons.Default.Edit,
-                                            contentDescription = "Edit",
-                                            tint = Color(0xFF065F46),
-                                            modifier = Modifier.size(14.dp)
-                                        )
-                                    }
-                                }
-                            }
-                        }
-
-                        // Admin Target (Solid White card with soft blue tint)
-                        Box(
-                            modifier = Modifier
-                                .weight(1f)
-                                .clip(RoundedCornerShape(14.dp))
-                                .background(Color(0xFFEFF6FF)) // matched Flutter background blue
-                                .border(1.dp, Color(0xFFDBEAFE), RoundedCornerShape(14.dp)) // matched Flutter border blue
-                                .padding(12.dp)
-                        ) {
-                            Column {
-                                Text(
-                                    text = "Admin Target",
-                                    color = Color(0xFF1D4ED8),
-                                    fontSize = 10.sp,
-                                    fontFamily = PoppinsFamily,
-                                    fontWeight = FontWeight.Bold
-                                )
-                                Spacer(modifier = Modifier.height(4.dp))
-                                Text(
-                                    text = adminTarget,
-                                    color = Color(0xFF1E40AF),
-                                    fontSize = 20.sp, // matched Flutter size 20
-                                    fontFamily = PoppinsFamily,
-                                    fontWeight = FontWeight.Bold
-                                )
-                            }
+                        Column {
+                            Text(
+                                text = "Admin Target",
+                                color = Color(0xFF1D4ED8),
+                                fontSize = 11.sp,
+                                fontFamily = PoppinsFamily,
+                                fontWeight = FontWeight.Bold
+                            )
+                            Spacer(modifier = Modifier.height(4.dp))
+                            Text(
+                                text = adminTarget,
+                                color = Color(0xFF1E40AF),
+                                fontSize = 22.sp,
+                                fontFamily = PoppinsFamily,
+                                fontWeight = FontWeight.Bold
+                            )
                         }
                     }
 
-                    if (showEditExpectedSalesDialog) {
-                        var tempExpectedSales by remember { mutableStateOf(expectedSales.toString()) }
-                        AlertDialog(
-                            onDismissRequest = { showEditExpectedSalesDialog = false },
-                            title = {
+                    // 2. Target Achieved / Expected (Set by Employee)
+                    Box(
+                        modifier = Modifier
+                            .weight(1f)
+                            .clip(RoundedCornerShape(14.dp))
+                            .background(Color(0xFFF0FDF4))
+                            .border(1.dp, Color(0xFFDCFCE7), RoundedCornerShape(14.dp))
+                            .clickable { showEditExpectedSalesDialog = true }
+                            .padding(14.dp)
+                    ) {
+                        Column {
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
                                 Text(
-                                    text = "Expected Sales",
+                                    text = "Target Achieved",
+                                    color = Color(0xFF15803D),
+                                    fontSize = 11.sp,
                                     fontFamily = PoppinsFamily,
-                                    fontWeight = FontWeight.Bold,
-                                    color = Color(0xFF2C3E50)
+                                    fontWeight = FontWeight.Bold
                                 )
-                            },
-                            text = {
-                                OutlinedTextField(
-                                    value = tempExpectedSales,
-                                    onValueChange = { tempExpectedSales = it },
-                                    label = { Text("Enter Expected Sales", fontFamily = PoppinsFamily) },
-                                    singleLine = true,
-                                    colors = OutlinedTextFieldDefaults.colors(
-                                        focusedBorderColor = Color(0xFFFF6A00),
-                                        focusedLabelColor = Color(0xFFFF6A00),
-                                        cursorColor = Color(0xFFFF6A00)
-                                    )
+                                Icon(
+                                    painter = painterResource(id = R.drawable.ic_edit),
+                                    contentDescription = "Edit Target Achieved",
+                                    tint = Color(0xFF16A34A),
+                                    modifier = Modifier.size(13.dp)
                                 )
-                            },
-                            confirmButton = {
-                                Button(
-                                    onClick = {
-                                        val newVal = tempExpectedSales.toIntOrNull() ?: 0
-                                        viewModel.updateExpectedSales(newVal)
-                                        showEditExpectedSalesDialog = false
-                                    },
-                                    colors = ButtonDefaults.buttonColors(containerColor = Color(0xFFFF6A00))
-                                ) {
-                                    Text("Save", fontFamily = PoppinsFamily, color = Color.White)
-                                }
-                            },
-                            dismissButton = {
-                                TextButton(
-                                    onClick = { showEditExpectedSalesDialog = false }
-                                ) {
-                                    Text("Cancel", fontFamily = PoppinsFamily, color = Color.Gray)
-                                }
-                            },
-                            containerColor = Color.White,
-                            shape = RoundedCornerShape(16.dp)
-                        )
+                            }
+                            Spacer(modifier = Modifier.height(4.dp))
+                            Text(
+                                text = expectedSales.toString(),
+                                color = Color(0xFF166534),
+                                fontSize = 22.sp,
+                                fontFamily = PoppinsFamily,
+                                fontWeight = FontWeight.Bold
+                            )
+                        }
                     }
                 }
+            }
+
+            // Edit Target Achieved Dialog
+            if (showEditExpectedSalesDialog) {
+                var tempSales by remember { mutableStateOf(if (expectedSales > 0) expectedSales.toString() else "") }
+                AlertDialog(
+                    onDismissRequest = { showEditExpectedSalesDialog = false },
+                    title = {
+                        Text(
+                            text = "Update Target Achieved",
+                            fontFamily = PoppinsFamily,
+                            fontWeight = FontWeight.Bold,
+                            fontSize = 18.sp,
+                            color = Color(0xFF1E293B)
+                        )
+                    },
+                    text = {
+                        Column {
+                            Text(
+                                text = "Enter your achieved target for today:",
+                                fontFamily = PoppinsFamily,
+                                fontSize = 13.sp,
+                                color = Color(0xFF64748B)
+                            )
+                            Spacer(modifier = Modifier.height(12.dp))
+                            OutlinedTextField(
+                                value = tempSales,
+                                onValueChange = { input ->
+                                    if (input.isEmpty() || input.all { it.isDigit() }) {
+                                        tempSales = input
+                                    }
+                                },
+                                label = { Text("Target Achieved", fontFamily = PoppinsFamily) },
+                                singleLine = true,
+                                keyboardOptions = androidx.compose.foundation.text.KeyboardOptions(
+                                    keyboardType = androidx.compose.ui.text.input.KeyboardType.Number
+                                ),
+                                colors = OutlinedTextFieldDefaults.colors(
+                                    focusedBorderColor = Color(0xFFFF6A00),
+                                    focusedLabelColor = Color(0xFFFF6A00)
+                                ),
+                                modifier = Modifier.fillMaxWidth()
+                            )
+                        }
+                    },
+                    confirmButton = {
+                        Button(
+                            onClick = {
+                                val newVal = tempSales.toIntOrNull() ?: 0
+                                viewModel.updateExpectedSales(context, newVal)
+                                showEditExpectedSalesDialog = false
+                            },
+                            colors = ButtonDefaults.buttonColors(containerColor = Color(0xFFFF6A00)),
+                            shape = RoundedCornerShape(10.dp)
+                        ) {
+                            Text("Save & Notify Admin", fontFamily = PoppinsFamily, color = Color.White)
+                        }
+                    },
+                    dismissButton = {
+                        TextButton(onClick = { showEditExpectedSalesDialog = false }) {
+                            Text("Cancel", fontFamily = PoppinsFamily, color = Color(0xFF64748B))
+                        }
+                    },
+                    containerColor = Color.White,
+                    shape = RoundedCornerShape(16.dp)
+                )
             }
 
             // ── OVERVIEW SECTION ─────────────────────────────────────
@@ -743,7 +817,6 @@ fun DashboardScreen(
                     modifier = Modifier
                         .clip(RoundedCornerShape(20.dp))
                         .background(Color(0xFF34C759).copy(alpha = 0.1f))
-                        .clickable { showInactiveDialog = true }
                         .padding(horizontal = 10.dp, vertical = 4.dp)
                 ) {
                     Row(verticalAlignment = Alignment.CenterVertically) {
@@ -817,58 +890,7 @@ fun DashboardScreen(
                     )
                 }
 
-                // Full Width Sales Done Card
-                Box(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .height(90.dp)
-                        .cleanCardEffect(isClickable = true, onClick = { onCardClick("SalesDone", "Sales Done") })
-                        .padding(horizontal = 18.dp)
-                ) {
-                    Row(
-                        modifier = Modifier.fillMaxSize(),
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        Box(
-                            modifier = Modifier
-                                .size(48.dp)
-                                .clip(RoundedCornerShape(14.dp))
-                                .background(Color(0xFFD1FAE5)),
-                            contentAlignment = Alignment.Center
-                        ) {
-                            Text(text = "✅", fontSize = 22.sp)
-                        }
 
-                        Spacer(modifier = Modifier.width(16.dp))
-
-                        Column(
-                            modifier = Modifier.weight(1f),
-                            verticalArrangement = Arrangement.Center
-                        ) {
-                            Text(
-                                text = "Sales Done",
-                                color = Color(0xFF64748B),
-                                fontSize = 12.sp,
-                                fontFamily = PoppinsFamily,
-                                fontWeight = FontWeight.SemiBold
-                            )
-                            Spacer(modifier = Modifier.height(2.dp))
-                            AnimatedCounter(
-                                targetValue = salesCount,
-                                color = Color(0xFF065F46),
-                                fontSize = 28.sp
-                            )
-                        }
-
-                        Text(
-                            text = "Leads Converted",
-                            color = Color(0xFF047857),
-                            fontSize = 12.sp,
-                            fontFamily = PoppinsFamily,
-                            fontWeight = FontWeight.Bold
-                        )
-                    }
-                }
             }
 
             // ── THOUGHT OF THE DAY ──────────────────────────────────
@@ -1068,6 +1090,7 @@ fun MiniStat(
     }
 }
 
+
 @Composable
 fun OverviewCard(
     title: String,
@@ -1081,7 +1104,7 @@ fun OverviewCard(
     Box(
         modifier = modifier
             .cleanCardEffect(isClickable = true, onClick = onClick)
-            .height(128.dp)
+            .height(135.dp)
             .padding(horizontal = 14.dp, vertical = 12.dp)
     ) {
         Column(modifier = Modifier.fillMaxWidth()) {
@@ -1219,7 +1242,6 @@ private fun Modifier.glassy3dCardEffect(
         )
 }
 
-// iOS-style Clean White Card Effect — solid white background + grey outline border + smooth shadow + scale on press
 private fun Modifier.cleanCardEffect(
     isClickable: Boolean = true,
     onClick: (() -> Unit)? = null

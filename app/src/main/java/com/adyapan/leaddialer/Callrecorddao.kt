@@ -4,13 +4,17 @@ import androidx.room.Dao
 import androidx.room.Insert
 import androidx.room.OnConflictStrategy
 import androidx.room.Query
+import androidx.room.Update
 import kotlinx.coroutines.flow.Flow
 
 @Dao
 interface CallRecordDao {
 
-    @Insert(onConflict = OnConflictStrategy.IGNORE)
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
     suspend fun insert(record: CallRecord)
+
+    @Update
+    suspend fun update(record: CallRecord)
 
     @Query("SELECT * FROM call_records ORDER BY calledAt DESC")
     fun getAll(): Flow<List<CallRecord>>
@@ -36,6 +40,10 @@ interface CallRecordDao {
 
     @Query("SELECT COUNT(*) FROM call_records WHERE calledAt >= :dayStart AND calledAt < :dayEnd")
     suspend fun countTodayCalls(dayStart: Long, dayEnd: Long): Int
+
+    /** Returns all calls made on or after [since] timestamp — used for offline sync retry. */
+    @Query("SELECT * FROM call_records WHERE calledAt >= :since ORDER BY calledAt ASC")
+    suspend fun getAllCallsSince(since: Long): List<CallRecord>
 
     /** Updates duration + status for an existing auto-logged record.
      *  Uses a ±30s time window instead of exact calledAt match —
@@ -65,10 +73,9 @@ interface CallRecordDao {
 }
 
 // ── Convenience wrappers: callers use (phone, calledAt) — window computed here ──────────────
-// This prevents ALL duplicate record bugs caused by timestamp drift and popup delays.
-// Window = 5 minutes (300,000 ms) — safe for any real call scenario.
-
-private const val WINDOW_MS = 300_000L   // 5 minutes (300 seconds)
+// Window = 10 seconds (10,000 ms) — handles millisecond drift between app dial time & CallLog,
+// while ensuring distinct calls made even 15-30s apart are saved as separate records!
+private const val WINDOW_MS = 10_000L   // 10 seconds
 
 suspend fun CallRecordDao.updateDurationAndStatus(
     phone: String, calledAt: Long, duration: Long, status: String

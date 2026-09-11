@@ -11,13 +11,7 @@ import androidx.core.app.NotificationCompat
 import org.json.JSONArray
 import org.json.JSONObject
 
-/**
- * CallPopupNotifier — Manages a FIFO queue of pending calls waiting for a status update.
- *
- * This prevents the issue where making/receiving Call #2 before marking Call #1
- * overwrites the pending call state. Now, calls are queued, and the popup activity
- * will display them one after another until the queue is empty.
- */
+
 object CallPopupNotifier {
 
     private const val TAG             = "CallPopupNotifier"
@@ -25,20 +19,16 @@ object CallPopupNotifier {
     private const val CHANNEL_NAME    = "Call Status Popup"
     private const val NOTIFICATION_ID = 7777
 
-    private const val PREFS_NAME  = "call_popup_prefs_v2"
-    private const val KEY_QUEUE   = "pending_calls_queue"
+    private const val PREFS_NAME         = "call_popup_prefs_v2"
+    private const val KEY_QUEUE           = "pending_calls_queue"
+    private const val KEY_LAST_LAUNCH     = "last_direct_launch_ms"
+    private const val RESHOW_COOLDOWN_MS  = 30_000L
 
-    // ─────────────────────────────────────────────────────────────────────────
-    // Public API
-    // ─────────────────────────────────────────────────────────────────────────
-
-    /** Add a new call to the pending queue and post/update the persistent notification. */
     @Synchronized
     fun show(context: Context, record: CallRecord, calledAtStr: String) {
         try {
             val queue = getQueue(context)
             
-            // Check for duplicates (same phone and timestamp) to avoid double queuing
             val isDuplicate = (0 until queue.length()).any { i ->
                 val obj = queue.getJSONObject(i)
                 obj.getString("phone") == record.phone && obj.getLong("calledAt") == record.calledAt
@@ -48,7 +38,6 @@ object CallPopupNotifier {
                 return
             }
 
-            // Append to queue
             val callJson = JSONObject().apply {
                 put("phone",       record.phone)
                 put("name",        record.name)
@@ -61,11 +50,9 @@ object CallPopupNotifier {
 
             Log.d(TAG, "Queued call. Queue size: ${queue.length()}")
 
-            // Update Notification and trigger activity
             updateNotification(context)
 
-            // Trigger CallPopupActivity
-            val activityIntent = buildActivityIntent(context)
+            val activityIntent = buildActivityIntent(context, record, calledAtStr)
             tryDirectLaunch(context, activityIntent)
 
         } catch (e: Exception) {
@@ -73,13 +60,11 @@ object CallPopupNotifier {
         }
     }
 
-    /** Returns true if there is at least one call waiting for a status update. */
     @Synchronized
     fun hasPending(context: Context): Boolean {
         return getQueue(context).length() > 0
     }
 
-    /** Returns the next CallRecord in the queue (without removing it). */
     @Synchronized
     fun getNextPending(context: Context): Pair<CallRecord, String>? {
         val queue = getQueue(context)
@@ -101,7 +86,6 @@ object CallPopupNotifier {
         }
     }
 
-    /** Removes the oldest pending call from the queue (call this after status is saved). */
     @Synchronized
     fun popPending(context: Context) {
         try {
@@ -110,7 +94,6 @@ object CallPopupNotifier {
                 if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.KITKAT) {
                     queue.remove(0)
                 } else {
-                    // Fallback for extremely old Android APIs
                     val newQueue = JSONArray()
                     for (i in 1 until queue.length()) {
                         newQueue.put(queue.get(i))
@@ -128,14 +111,21 @@ object CallPopupNotifier {
         }
     }
 
-    /** Trigger the CallPopupActivity for the next pending call. */
+
     fun reshowIfPending(context: Context) {
-        if (hasPending(context)) {
-            tryDirectLaunch(context, buildActivityIntent(context))
+        if (!hasPending(context)) return
+
+        val lastLaunch = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+            .getLong(KEY_LAST_LAUNCH, 0L)
+        val elapsed = System.currentTimeMillis() - lastLaunch
+        if (elapsed < RESHOW_COOLDOWN_MS) {
+            Log.d(TAG, "reshowIfPending: skipped — launched ${elapsed}ms ago (cooldown ${RESHOW_COOLDOWN_MS}ms)")
+            return
         }
+
+        tryDirectLaunch(context, buildActivityIntent(context))
     }
 
-    // ── Internal Helpers ──────────────────────────────────────────────────────
 
     private fun getQueue(context: Context): JSONArray {
         val prefs = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
@@ -154,11 +144,13 @@ object CallPopupNotifier {
             .apply()
     }
 
-    private fun buildActivityIntent(context: Context): Intent {
+    private fun buildActivityIntent(context: Context, record: CallRecord? = null, calledAtStr: String = ""): Intent {
         return Intent(context, CallPopupActivity::class.java).apply {
             flags = Intent.FLAG_ACTIVITY_NEW_TASK or
                     Intent.FLAG_ACTIVITY_CLEAR_TOP or
                     Intent.FLAG_ACTIVITY_SINGLE_TOP
+            if (record != null) putExtra("call_record", record)
+            if (calledAtStr.isNotBlank()) putExtra("called_at_str", calledAtStr)
         }
     }
 
@@ -173,7 +165,6 @@ object CallPopupNotifier {
 
         ensureChannel(context)
 
-        // Show different message based on queue size
         val count = queue.length()
         val title = if (count == 1) "⚠️ Update Call Status" else "⚠️ $count Calls Pending Status Update"
         
@@ -189,7 +180,7 @@ object CallPopupNotifier {
         } else {
             PendingIntent.FLAG_UPDATE_CURRENT
         }
-        val fullScreenPi = PendingIntent.getActivity(context, NOTIFICATION_ID, activityIntent, flags)
+        val contentPi = PendingIntent.getActivity(context, NOTIFICATION_ID, activityIntent, flags)
 
         val notification = NotificationCompat.Builder(context, CHANNEL_ID)
             .setSmallIcon(R.drawable.ic_phone)
@@ -200,8 +191,9 @@ object CallPopupNotifier {
             .setVisibility(NotificationCompat.VISIBILITY_PUBLIC)
             .setOngoing(true)
             .setAutoCancel(false)
-            .setFullScreenIntent(fullScreenPi, true)
-            .setContentIntent(fullScreenPi)
+            // setFullScreenIntent removed — popup uses SYSTEM_ALERT_WINDOW instead
+            // This removes the "Send full-screen notifications" entry from Android 14+ Settings
+            .setContentIntent(contentPi)
             .build()
 
         nm.notify(NOTIFICATION_ID, notification)
@@ -210,7 +202,6 @@ object CallPopupNotifier {
     private fun ensureChannel(context: Context) {
         if (Build.VERSION.SDK_INT < Build.VERSION_CODES.O) return
         val nm = context.getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
-        // Always recreate channel to ensure settings are up to date
         val ch = NotificationChannel(CHANNEL_ID, CHANNEL_NAME, NotificationManager.IMPORTANCE_HIGH).apply {
             description = "Shows pending call status popups"
             enableLights(true)
@@ -226,14 +217,11 @@ object CallPopupNotifier {
     private fun tryDirectLaunch(context: Context, intent: Intent) {
         try {
             context.startActivity(intent)
+            context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+                .edit().putLong(KEY_LAST_LAUNCH, System.currentTimeMillis()).apply()
             Log.d(TAG, "Direct activity launch succeeded")
         } catch (e: Exception) {
-            // Android 10+ blocks background activity launch — that's OK.
-            // The notification (with full-screen intent) is already posted above.
-            // Employee will see it in status bar and can tap to open the popup.
-            // The call RECORD is already saved in DB before this point — so even
-            // if employee never taps the notification, the record exists with
-            // correct duration (WorkManager ensures this within 1 minute).
+
             Log.d(TAG, "Background launch blocked — notification will handle it: ${e.message}")
         }
     }

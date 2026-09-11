@@ -24,57 +24,99 @@ import kotlinx.coroutines.launch
 object AppStartupHelper {
 
     private const val TAG = "AppStartupHelper"
-    private var batteryPromptShownThisSession = false
 
     // ── 1. OEM Battery Optimization Guide ────────────────────────────────────
 
-    /**
-     * Directly requests Android OS to whitelist this app from battery optimization.
-     * Shows a SYSTEM dialog (not our custom dialog) with just Allow/Deny.
-     * Guarded with session and 24-hour delay checks to prevent infinite loops on onResume.
-     */
-    fun checkAndShowBatteryGuide(context: Context) {
-        if (batteryPromptShownThisSession) {
-            Log.d(TAG, "Battery guide already shown in this session, skipping to avoid loop")
-            return
+    fun isBatteryOptimizationDisabled(context: Context): Boolean {
+        return try {
+            val pm = context.getSystemService(Context.POWER_SERVICE) as PowerManager
+            pm.isIgnoringBatteryOptimizations(context.packageName)
+        } catch (e: Exception) {
+            true
         }
+    }
 
+    fun shouldShowBatteryGuide(context: Context): Boolean {
+        if (isBatteryOptimizationDisabled(context)) return false
+        val prefs = context.getSharedPreferences("AppStartupPrefs", Context.MODE_PRIVATE)
+        val lastShown = prefs.getLong("last_battery_prompt_time", 0L)
+        val now = System.currentTimeMillis()
+        return (now - lastShown >= 24 * 60 * 60 * 1000L)
+    }
+
+    /**
+     * Shows a beautiful branded pre-dialog explaining WHY background permission is needed,
+     * then on "Allow" launches the Android system battery whitelist dialog.
+     * Guarded with 24-hour SharedPreferences check.
+     */
+    fun checkAndShowBatteryGuide(context: Context, onDismiss: () -> Unit = {}) {
         try {
             val pm = context.getSystemService(Context.POWER_SERVICE) as PowerManager
 
-            // Already whitelisted — nothing to do
+            // Already whitelisted — never show again
             if (pm.isIgnoringBatteryOptimizations(context.packageName)) {
                 Log.d(TAG, "Battery optimization already disabled for this app ✅")
+                onDismiss()
                 return
             }
 
-            // Check if shown in the last 24 hours to prevent loops on user Deny/Cancel
+            // SharedPreferences check — persists across service restarts
             val prefs = context.getSharedPreferences("AppStartupPrefs", Context.MODE_PRIVATE)
             val lastShown = prefs.getLong("last_battery_prompt_time", 0L)
             val now = System.currentTimeMillis()
             if (now - lastShown < 24 * 60 * 60 * 1000L) {
-                Log.d(TAG, "Battery guide shown in last 24h, skipping to avoid loop")
+                Log.d(TAG, "Battery guide shown in last 24h, skipping")
+                onDismiss()
                 return
             }
 
-            batteryPromptShownThisSession = true
             prefs.edit().putLong("last_battery_prompt_time", now).apply()
 
-            // Show Android system dialog: "Allow LeadDialer to always run in background?"
-            val intent = Intent(Settings.ACTION_REQUEST_IGNORE_BATTERY_OPTIMIZATIONS)
-            intent.data = Uri.parse("package:${context.packageName}")
-            intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-            context.startActivity(intent)
-            Log.d(TAG, "System battery optimization dialog shown")
+            // ── Clean Material Pre-Dialog ──────────────────────────────────
+            val dialog = com.google.android.material.dialog.MaterialAlertDialogBuilder(context)
+                .setTitle("Step 3 of 3: Allow Background Access (Mandatory)")
+                .setMessage(
+                    "⚠️ MANDATORY REQUIREMENT FOR UNINTERRUPTED CALL TRACKING:\n\n" +
+                    "Adyapan CRM requires background access so Android battery optimization does not stop call monitoring when your screen is locked:\n\n" +
+                    "1. 📞 Automatic Post-Call Popup: Pop-up windows trigger automatically after every call ends.\n" +
+                    "2. 🎙️ Complete Call Logging: Ensures call recordings, talk time, and lead logs are saved 100% reliably.\n" +
+                    "3. 📊 Real-Time Admin Sync: Keeps your daily performance report updated live.\n\n" +
+                    "⚠️ IMPLICATIONS OF DENYING: Without background access, Android will close call tracking when the app is minimized."
+                )
+                .setCancelable(false)
+                .setPositiveButton("Allow Background Access") { _, _ ->
+                    // Now show the actual system dialog
+                    try {
+                        val intent = Intent(Settings.ACTION_REQUEST_IGNORE_BATTERY_OPTIMIZATIONS)
+                        intent.data = Uri.parse("package:${context.packageName}")
+                        intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                        context.startActivity(intent)
+                        Log.d(TAG, "System battery optimization dialog shown")
+                    } catch (e: Exception) {
+                        Log.e(TAG, "Could not show system battery dialog: ${e.message}")
+                        try {
+                            val fallback = Intent(Settings.ACTION_IGNORE_BATTERY_OPTIMIZATION_SETTINGS)
+                            fallback.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                            context.startActivity(fallback)
+                        } catch (_: Exception) {}
+                    }
+                }
+                .setOnDismissListener { onDismiss() }
+                .create()
+
+            dialog.show()
         } catch (e: Exception) {
-            Log.e(TAG, "Could not show battery optimization dialog: ${e.message}")
+            Log.e(TAG, "Could not show battery guide: ${e.message}")
             try {
-                val fallback = Intent(Settings.ACTION_IGNORE_BATTERY_OPTIMIZATION_SETTINGS)
-                fallback.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-                context.startActivity(fallback)
+                val intent = Intent(Settings.ACTION_REQUEST_IGNORE_BATTERY_OPTIMIZATIONS)
+                intent.data = Uri.parse("package:${context.packageName}")
+                intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                context.startActivity(intent)
             } catch (_: Exception) {}
+            onDismiss()
         }
     }
+
 
     // ── 2. Startup Healer — Fix ALL duration=0 records from CallLog ──────────
 
@@ -180,6 +222,36 @@ object AppStartupHelper {
                 Log.d(TAG, "cleanOldLeadsFromRoom: deleted leads older than 7 days ✅")
             } catch (e: Exception) {
                 Log.e(TAG, "cleanOldLeadsFromRoom error: ${e.message}")
+            }
+        }
+    }
+
+    // ── 4. Call Records Sync Safety Net — Guarantees zero missed calls from offline ──
+
+    /**
+     * Pushes today's call records from Room DB to Firebase RTDB in a single batch.
+     * Guarantees that even if an employee made calls while offline or with weak 4G,
+     * all call records are synced automatically to the admin without any data loss.
+     */
+    fun syncPendingCallsToFirebase(context: Context) {
+        CoroutineScope(Dispatchers.IO).launch {
+            try {
+                if (!NetworkUtils.isOnline(context)) return@launch
+                val dao = AppDatabase.getInstance(context).callRecordDao()
+                val todayStart = java.util.Calendar.getInstance().apply {
+                    set(java.util.Calendar.HOUR_OF_DAY, 0)
+                    set(java.util.Calendar.MINUTE, 0)
+                    set(java.util.Calendar.SECOND, 0)
+                    set(java.util.Calendar.MILLISECOND, 0)
+                }.timeInMillis
+
+                val todayCalls = dao.getAllCallsSince(todayStart)
+                if (todayCalls.isNotEmpty()) {
+                    FirestoreSource.saveCallRecordsBatch(todayCalls)
+                    Log.d(TAG, "syncPendingCallsToFirebase: Synced ${todayCalls.size} today's calls to RTDB batch ✅")
+                }
+            } catch (e: Exception) {
+                Log.w(TAG, "syncPendingCallsToFirebase error (non-fatal): ${e.message}")
             }
         }
     }

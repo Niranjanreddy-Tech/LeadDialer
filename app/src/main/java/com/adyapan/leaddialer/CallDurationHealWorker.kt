@@ -51,14 +51,20 @@ class CallDurationHealWorker(
                 KEY_START_TIME to startTime,
                 KEY_LEAD_NAME  to name
             )
+            val uniqueWorkName = "call_heal_${phone}_$startTime"
             val request = OneTimeWorkRequestBuilder<CallDurationHealWorker>()
                 .setInitialDelay(1, TimeUnit.MINUTES)   // Run 1 min after call — fast auto-save if popup missed
                 .setInputData(data)
-                .addTag("call_heal_${phone}_$startTime")
+                .addTag(uniqueWorkName)
                 .build()
 
-            WorkManager.getInstance(context).enqueue(request)
-            Log.d(TAG, "Scheduled heal job for $phone in 5 min")
+            // Use enqueueUniqueWork to prevent duplicate heal workers for same call
+            WorkManager.getInstance(context).enqueueUniqueWork(
+                uniqueWorkName,
+                androidx.work.ExistingWorkPolicy.KEEP,
+                request
+            )
+            Log.d(TAG, "Scheduled unique heal job for $phone in 1 min")
         }
 
         /**

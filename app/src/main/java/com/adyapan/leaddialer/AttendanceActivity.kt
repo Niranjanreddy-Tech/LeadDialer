@@ -9,8 +9,13 @@ import android.graphics.Matrix
 import android.graphics.Typeface
 import android.location.Location
 import android.net.Uri
+import android.os.Build
 import android.os.Bundle
 import android.os.Looper
+import androidx.lifecycle.lifecycleScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import android.provider.Settings
 import android.util.Base64
 import android.view.Gravity
@@ -22,17 +27,12 @@ import androidx.core.app.ActivityCompat
 import androidx.core.content.ContextCompat
 import androidx.core.content.FileProvider
 import androidx.exifinterface.media.ExifInterface
-import com.google.android.gms.location.LocationCallback
-import com.google.android.gms.location.LocationRequest
-import com.google.android.gms.location.LocationResult
 import com.google.android.gms.location.LocationServices
 import com.google.android.gms.location.Priority
 import com.google.android.material.bottomsheet.BottomSheetDialog
+import com.google.android.material.dialog.MaterialAlertDialogBuilder
 import com.google.firebase.auth.FirebaseAuth
 import com.google.firebase.firestore.FirebaseFirestore
-import com.google.mlkit.vision.common.InputImage
-import com.google.mlkit.vision.face.FaceDetection
-import com.google.mlkit.vision.face.FaceDetectorOptions
 import java.io.ByteArrayOutputStream
 import java.io.File
 import java.text.SimpleDateFormat
@@ -55,9 +55,16 @@ class AttendanceActivity : AppCompatActivity() {
     private var lat = 0.0
     private var lng = 0.0
 
-    private val officeLat = 17.405616940380334
-    private val officeLng = 78.4052024209847
-    private val allowedRadius = 100
+    private val office1Name = "Main Office"
+    private val office1Lat  = 17.405616940380334
+    private val office1Lng  = 78.4052024209847
+
+    private val office2Name = "Sandhya Techno 1"
+    private val office2Lat  = 17.421879
+    private val office2Lng  = 78.384632
+
+    private val allowedRadius = 100 // meters
+    private var userWorkLocation = ""
 
     private var isCheckedIn = false
 
@@ -71,6 +78,7 @@ class AttendanceActivity : AppCompatActivity() {
     // Map of "yyyy-MM-dd" → attendance status
     private val attendanceMap = mutableMapOf<String, String>() // status: Present/Late/Absent
     private val checkInTimeMap = mutableMapOf<String, String>() // check-in time for status checking
+    private var earliestLoadedDateKey = "" // For lazy loading previous months
     private lateinit var btnRefreshLocation: TextView
 
     private val deviceId: String by lazy {
@@ -80,47 +88,67 @@ class AttendanceActivity : AppCompatActivity() {
     // File URI for camera photo (TakePicture is reliable on all Android versions)
     private var photoUri: Uri? = null
 
+    // Primary: CustomCameraActivity launcher
     private val takePictureLauncher =
         registerForActivityResult(ActivityResultContracts.StartActivityForResult()) { result ->
             if (result.resultCode == RESULT_OK) {
-                val uri = photoUri
-                if (uri != null) {
-                    try {
-                        // Show processing state
-                        status.text    = "Verifying face..."
-                        subStatus.text = "Please wait a moment."
-
-                        val base64 = encodeUriToBase64(uri)
-
-                        // ── ML Kit Face Detection ─────────────────────────────
-                        // Runs BEFORE saving — ensures real face in selfie
-                        val bitmap = decodeBitmapFromUri(uri)
-                        if (bitmap != null) {
-                            verifyFaceAndSave(bitmap, base64)
-                        } else {
-                            // Bitmap decode failed — save anyway (don't block)
-                            getNetworkTime { secureDate ->
-                                if (isCheckedIn) saveCheckOut(base64, secureDate)
-                                else saveCheckIn(base64, secureDate)
-                            }
-                        }
-                    } catch (e: Exception) {
-                        btn.isEnabled = true
-                        status.text    = "Error"
-                        subStatus.text = "Photo processing failed. Please try again."
-                        Toast.makeText(this, "Photo error: ${e.message}", Toast.LENGTH_SHORT).show()
-                    }
-                } else {
-                    btn.isEnabled = true
-                    Toast.makeText(this, "Photo URI missing, please try again", Toast.LENGTH_SHORT).show()
-                }
+                processPhotoUriAndSave()
+            } else if (result.resultCode == CustomCameraActivity.RESULT_FALLBACK_SYSTEM_CAMERA) {
+                // Device camera hardware incompatible with CameraX — smoothly fallback to System Camera!
+                android.util.Log.d("AttendanceActivity", "CustomCamera requested fallback — opening system camera")
+                launchSystemCamera()
             } else {
                 // User cancelled camera
-                btn.isEnabled = true
+                btn.isEnabled  = true
                 status.text    = if (isCheckedIn) "Ready to Check-Out" else "Ready to Check-In"
                 subStatus.text = "Take a selfie to mark attendance."
             }
         }
+
+    // Secondary / Fallback: Standard Android system camera launcher
+    private val systemCameraLauncher =
+        registerForActivityResult(ActivityResultContracts.StartActivityForResult()) { result ->
+            if (result.resultCode == RESULT_OK) {
+                processPhotoUriAndSave()
+            } else {
+                btn.isEnabled  = true
+                status.text    = if (isCheckedIn) "Ready to Check-Out" else "Ready to Check-In"
+                subStatus.text = "Take a selfie to mark attendance."
+            }
+        }
+
+    private fun processPhotoUriAndSave() {
+        val uri = photoUri
+        if (uri != null) {
+            // Show processing state immediately on main thread
+            status.text    = "Saving attendance..."
+            subStatus.text = "Please wait a moment."
+
+            // Move heavy bitmap work to IO thread to prevent OOM on main thread
+            lifecycleScope.launch(Dispatchers.IO) {
+                try {
+                    val base64 = encodeUriToBase64(uri)
+
+                    withContext(Dispatchers.Main) {
+                        getNetworkTime { secureDate ->
+                            if (isCheckedIn) saveCheckOut(base64, secureDate)
+                            else saveCheckIn(base64, secureDate)
+                        }
+                    }
+                } catch (e: Exception) {
+                    withContext(Dispatchers.Main) {
+                        btn.isEnabled  = true
+                        status.text    = "Error"
+                        subStatus.text = "Photo processing failed. Please try again."
+                        Toast.makeText(this@AttendanceActivity, "Photo error: ${e.message}", Toast.LENGTH_SHORT).show()
+                    }
+                }
+            }
+        } else {
+            btn.isEnabled = true
+            Toast.makeText(this, "Photo URI missing, please try again", Toast.LENGTH_SHORT).show()
+        }
+    }
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -151,10 +179,14 @@ class AttendanceActivity : AppCompatActivity() {
         // Load user designation & attendance records
         loadUserData()
 
-        // Calendar nav
+        // Calendar nav with on-demand lazy load for older months
         btnCalPrev.setOnClickListener {
             calendarMonth.add(Calendar.MONTH, -1)
             renderCalendar()
+            val startKey = SimpleDateFormat("yyyy-MM-01", Locale.getDefault()).format(calendarMonth.time)
+            if (earliestLoadedDateKey.isNotEmpty() && startKey < earliestLoadedDateKey) {
+                loadAttendanceForMonth(calendarMonth)
+            }
         }
         btnCalNext.setOnClickListener {
             val now = Calendar.getInstance()
@@ -162,6 +194,10 @@ class AttendanceActivity : AppCompatActivity() {
                 calendarMonth.get(Calendar.MONTH) == now.get(Calendar.MONTH)) return@setOnClickListener
             calendarMonth.add(Calendar.MONTH, 1)
             renderCalendar()
+            val startKey = SimpleDateFormat("yyyy-MM-01", Locale.getDefault()).format(calendarMonth.time)
+            if (earliestLoadedDateKey.isNotEmpty() && startKey < earliestLoadedDateKey) {
+                loadAttendanceForMonth(calendarMonth)
+            }
         }
 
         buildDayHeaders()
@@ -173,16 +209,23 @@ class AttendanceActivity : AppCompatActivity() {
     private fun loadUserData() {
         val uid = FirebaseAuth.getInstance().currentUser?.uid ?: return
 
-        // Designation
+        // Designation & Work Location
         FirebaseFirestore.getInstance().collection("users").document(uid).get()
             .addOnSuccessListener { doc ->
-                userDesignation = doc.getString("designation") ?: ""
+                userDesignation  = doc.getString("designation")  ?: ""
+                userWorkLocation = doc.getString("workLocation") ?: ""
                 renderCalendar()
             }
 
-        // All attendance dates for this user
+        // Fast load: Query only last 90 days of attendance on app open (prevents downloading years of docs)
+        val cal90 = Calendar.getInstance().apply { add(Calendar.DAY_OF_YEAR, -90) }
+        val startDateStr = SimpleDateFormat("yyyy-MM-dd", Locale.getDefault()).format(cal90.time)
+        earliestLoadedDateKey = startDateStr
+
         FirebaseFirestore.getInstance()
-            .collection("attendance").document(uid).collection("dates").get()
+            .collection("attendance").document(uid).collection("dates")
+            .whereGreaterThanOrEqualTo(com.google.firebase.firestore.FieldPath.documentId(), startDateStr)
+            .get()
             .addOnSuccessListener { snap ->
                 attendanceMap.clear()
                 checkInTimeMap.clear()
@@ -195,6 +238,32 @@ class AttendanceActivity : AppCompatActivity() {
                 }
                 renderCalendar()
                 performRetentionCleanup(uid)
+            }
+    }
+
+    // ── Lazy load older month if employee navigates back to past months ──
+    private fun loadAttendanceForMonth(monthCal: Calendar) {
+        val uid = FirebaseAuth.getInstance().currentUser?.uid ?: return
+        val cal = monthCal.clone() as Calendar
+        cal.set(Calendar.DAY_OF_MONTH, 1)
+        val startKey = SimpleDateFormat("yyyy-MM-01", Locale.getDefault()).format(cal.time)
+        val maxDay = cal.getActualMaximum(Calendar.DAY_OF_MONTH)
+        val endKey = SimpleDateFormat("yyyy-MM-", Locale.getDefault()).format(cal.time) + String.format(Locale.US, "%02d", maxDay)
+
+        FirebaseFirestore.getInstance()
+            .collection("attendance").document(uid).collection("dates")
+            .whereGreaterThanOrEqualTo(com.google.firebase.firestore.FieldPath.documentId(), startKey)
+            .whereLessThanOrEqualTo(com.google.firebase.firestore.FieldPath.documentId(), endKey)
+            .get()
+            .addOnSuccessListener { snap ->
+                for (doc in snap.documents) {
+                    attendanceMap[doc.id] = doc.getString("status") ?: "Present"
+                    checkInTimeMap[doc.id] = doc.getString("checkIn") ?: ""
+                }
+                if (startKey < earliestLoadedDateKey) {
+                    earliestLoadedDateKey = startKey
+                }
+                renderCalendar()
             }
     }
 
@@ -427,29 +496,73 @@ class AttendanceActivity : AppCompatActivity() {
         btn.isEnabled  = false
         updateSelfieCardBackground(intArrayOf(Color.parseColor("#FFF3E8"), Color.parseColor("#FFF0E0")))
 
-        // 1. Try to get a fresh location
         val cts = com.google.android.gms.tasks.CancellationTokenSource()
+
+        // Layer 1: Fresh GPS fetch with 20-second timeout
+        val timeoutJob = lifecycleScope.launch(Dispatchers.IO) {
+            kotlinx.coroutines.delay(20_000L)
+            withContext(Dispatchers.Main) {
+                cts.cancel() // stop GPS fetch after 20 sec
+
+                // Layer 2: GPS timed out → try lastLocation only if < 2 min fresh
+                fused.lastLocation.addOnSuccessListener { lastLoc ->
+                    val isFresh = lastLoc != null &&
+                        (System.currentTimeMillis() - lastLoc.time) < 2 * 60 * 1000L
+
+                    if (isFresh) {
+                        // ✅ Recent cached location → use it as trusted fallback
+                        handleLocationResult(lastLoc!!)
+                    } else {
+                        // ❌ No fresh location available → show clear message
+                        status.text    = "GPS Signal Weak"
+                        subStatus.text = "Please refresh again."
+                        btn.isEnabled  = false
+                        updateSelfieCardBackground(intArrayOf(Color.parseColor("#FFF3E8"), Color.parseColor("#FFF0E0")))
+                    }
+                }
+            }
+        }
+
         fused.getCurrentLocation(com.google.android.gms.location.Priority.PRIORITY_HIGH_ACCURACY, cts.token)
             .addOnSuccessListener { loc ->
+                timeoutJob.cancel() // GPS came in time, cancel timeout
                 if (loc != null) {
-                    handleLocationResult(loc)
+                    handleLocationResult(loc) // ✅ Fresh GPS — most accurate
                 } else {
-                    // 2. Fallback to last known if null
-                    fused.lastLocation.addOnSuccessListener { fallback ->
-                        if (fallback != null) handleLocationResult(fallback)
-                        else {
-                            status.text    = "Location error"
-                            subStatus.text = "Enable GPS and try again."
-                            btn.isEnabled  = true
-                            updateSelfieCardBackground(intArrayOf(Color.parseColor("#FFECEB"), Color.parseColor("#FFD1CF")))
+                    // GPS returned null → check fresh lastLocation
+                    fused.lastLocation.addOnSuccessListener { lastLoc ->
+                        val isFresh = lastLoc != null &&
+                            (System.currentTimeMillis() - lastLoc.time) < 2 * 60 * 1000L
+                        if (isFresh) {
+                            handleLocationResult(lastLoc!!)
+                        } else {
+                            status.text    = "GPS Signal Weak"
+                            subStatus.text = "Please refresh again."
+                            btn.isEnabled  = false
+                            updateSelfieCardBackground(intArrayOf(Color.parseColor("#FFF3E8"), Color.parseColor("#FFF0E0")))
                         }
                     }
                 }
             }
+            .addOnFailureListener {
+                timeoutJob.cancel()
+                status.text    = "GPS Signal Weak"
+                subStatus.text = "Please refresh again."
+                btn.isEnabled  = false
+                updateSelfieCardBackground(intArrayOf(Color.parseColor("#FFECEB"), Color.parseColor("#FFD1CF")))
+            }
     }
 
+
     private fun handleLocationResult(location: android.location.Location) {
-        if (location.isFromMockProvider) {
+        // Check for mock/fake GPS — use isMock on API 31+, isFromMockProvider on older versions
+        val isMockLocation = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+            location.isMock
+        } else {
+            @Suppress("DEPRECATION")
+            location.isFromMockProvider
+        }
+        if (isMockLocation) {
             status.text    = "Mock Location Detected"
             subStatus.text = "Fake GPS is not allowed."
             updateSelfieCardBackground(intArrayOf(Color.parseColor("#FFECEB"), Color.parseColor("#FFD1CF")))
@@ -457,19 +570,82 @@ class AttendanceActivity : AppCompatActivity() {
         }
         lat = location.latitude
         lng = location.longitude
-        val result = FloatArray(1)
-        Location.distanceBetween(lat, lng, officeLat, officeLng, result)
-        val distanceMeters = result[0].toInt()
-        if (distanceMeters <= allowedRadius) {
-            status.text    = "Inside Office"
-            subStatus.text = "You are within ${distanceMeters}m of the office."
-            btn.isEnabled  = true
-            checkToday()
-        } else {
-            status.text    = "Outside Office"
-            subStatus.text = "You are ${distanceMeters}m away. Move inside the office to mark attendance."
-            btn.isEnabled  = false
-            updateSelfieCardBackground(intArrayOf(Color.parseColor("#FFECEB"), Color.parseColor("#FFD1CF")))
+
+        val result1 = FloatArray(1)
+        Location.distanceBetween(lat, lng, office1Lat, office1Lng, result1)
+        val dist1 = result1[0].toInt()
+
+        val result2 = FloatArray(1)
+        Location.distanceBetween(lat, lng, office2Lat, office2Lng, result2)
+        val dist2 = result2[0].toInt()
+
+        val normLocation = userWorkLocation.trim().lowercase()
+
+        val isOffice1Assigned = normLocation.contains("office 1") || normLocation.contains("main")
+        val isOffice2Assigned = normLocation.contains("office 2") || normLocation.contains("sandhya") || normLocation.contains("techno") || normLocation.contains("rai durg") || normLocation.contains("branch")
+
+        when {
+            // Strict Assigned Office 1
+            isOffice1Assigned -> {
+                if (dist1 <= allowedRadius) {
+                    status.text    = "Inside $office1Name"
+                    subStatus.text = "You are within ${dist1}m of your assigned office."
+                    btn.isEnabled  = true
+                    checkToday()
+                } else if (dist2 <= allowedRadius) {
+                    status.text    = "Assigned Office Mismatch"
+                    subStatus.text = "You are at $office2Name, but your assigned location is $office1Name."
+                    btn.isEnabled  = false
+                    updateSelfieCardBackground(intArrayOf(Color.parseColor("#FFECEB"), Color.parseColor("#FFD1CF")))
+                } else {
+                    status.text    = "Outside Office"
+                    subStatus.text = "You are ${dist1}m away from $office1Name."
+                    btn.isEnabled  = false
+                    updateSelfieCardBackground(intArrayOf(Color.parseColor("#FFECEB"), Color.parseColor("#FFD1CF")))
+                }
+            }
+
+            // Strict Assigned Office 2
+            isOffice2Assigned -> {
+                if (dist2 <= allowedRadius) {
+                    status.text    = "Inside $office2Name"
+                    subStatus.text = "You are within ${dist2}m of your assigned office."
+                    btn.isEnabled  = true
+                    checkToday()
+                } else if (dist1 <= allowedRadius) {
+                    status.text    = "Assigned Office Mismatch"
+                    subStatus.text = "You are at $office1Name, but your assigned location is $office2Name."
+                    btn.isEnabled  = false
+                    updateSelfieCardBackground(intArrayOf(Color.parseColor("#FFECEB"), Color.parseColor("#FFD1CF")))
+                } else {
+                    status.text    = "Outside Office"
+                    subStatus.text = "You are ${dist2}m away from $office2Name."
+                    btn.isEnabled  = false
+                    updateSelfieCardBackground(intArrayOf(Color.parseColor("#FFECEB"), Color.parseColor("#FFD1CF")))
+                }
+            }
+
+            // Unassigned / Open location (Allow at EITHER Office 1 OR Office 2)
+            else -> {
+                if (dist1 <= allowedRadius) {
+                    status.text    = "Inside $office1Name"
+                    subStatus.text = "You are within ${dist1}m of the office."
+                    btn.isEnabled  = true
+                    checkToday()
+                } else if (dist2 <= allowedRadius) {
+                    status.text    = "Inside $office2Name"
+                    subStatus.text = "You are within ${dist2}m of the office."
+                    btn.isEnabled  = true
+                    checkToday()
+                } else {
+                    val minDistance = minOf(dist1, dist2)
+                    val nearestOffice = if (dist1 < dist2) office1Name else office2Name
+                    status.text    = "Outside Office"
+                    subStatus.text = "You are ${minDistance}m away from $nearestOffice."
+                    btn.isEnabled  = false
+                    updateSelfieCardBackground(intArrayOf(Color.parseColor("#FFECEB"), Color.parseColor("#FFD1CF")))
+                }
+            }
         }
     }
 
@@ -520,103 +696,53 @@ class AttendanceActivity : AppCompatActivity() {
         btn.setOnClickListener {
             // Disable button immediately to prevent double-tap / double-save
             btn.isEnabled = false
-            // Create a temp file in cache for the photo
-            try {
+            launchCamera(forceSystemCamera = false)
+        }
+    }
+
+    private fun launchCamera(forceSystemCamera: Boolean = false) {
+        try {
+            val photoFile = File.createTempFile("selfie_${System.currentTimeMillis()}", ".jpg", cacheDir)
+            photoUri = FileProvider.getUriForFile(
+                this,
+                "${packageName}.provider",
+                photoFile
+            )
+            if (!forceSystemCamera) {
+                val intent = android.content.Intent(this, CustomCameraActivity::class.java).apply {
+                    putExtra(android.provider.MediaStore.EXTRA_OUTPUT, photoUri)
+                }
+                takePictureLauncher.launch(intent)
+            } else {
+                launchSystemCamera()
+            }
+        } catch (e: Exception) {
+            android.util.Log.w("AttendanceActivity", "Custom camera launch failed, falling back to system camera: ${e.message}")
+            launchSystemCamera()
+        }
+    }
+
+    private fun launchSystemCamera() {
+        try {
+            if (photoUri == null) {
                 val photoFile = File.createTempFile("selfie_${System.currentTimeMillis()}", ".jpg", cacheDir)
                 photoUri = FileProvider.getUriForFile(
                     this,
                     "${packageName}.provider",
                     photoFile
                 )
-                val intent = android.content.Intent(this, CustomCameraActivity::class.java).apply {
-                    putExtra(android.provider.MediaStore.EXTRA_OUTPUT, photoUri)
-                }
-                takePictureLauncher.launch(intent)
-            } catch (e: Exception) {
-                btn.isEnabled = true
-                Toast.makeText(this, "Cannot open camera: ${e.message}", Toast.LENGTH_LONG).show()
             }
-        }
-    }
-
-    // ── ML Kit: Decode bitmap from URI for face detection ─────────────────
-    private fun decodeBitmapFromUri(uri: Uri): Bitmap? {
-        return try {
-            val options = BitmapFactory.Options().apply { inSampleSize = 2 }
-            contentResolver.openInputStream(uri)?.use {
-                BitmapFactory.decodeStream(it, null, options)
+            val sysIntent = android.content.Intent(android.provider.MediaStore.ACTION_IMAGE_CAPTURE).apply {
+                putExtra(android.provider.MediaStore.EXTRA_OUTPUT, photoUri)
+                addFlags(android.content.Intent.FLAG_GRANT_WRITE_URI_PERMISSION or android.content.Intent.FLAG_GRANT_READ_URI_PERMISSION)
             }
+            systemCameraLauncher.launch(sysIntent)
         } catch (e: Exception) {
-            null
+            btn.isEnabled = true
+            status.text    = "Camera Error"
+            subStatus.text = "Please check camera permissions in Phone Settings."
+            Toast.makeText(this, "Cannot open camera: ${e.message}", Toast.LENGTH_LONG).show()
         }
-    }
-
-    // ── ML Kit: Verify real face before saving attendance ─────────────────
-    // Checks: (1) exactly 1 face detected, (2) eyes are open (not a photo of photo)
-    // On-device processing — no internet needed — ~200ms
-    private fun verifyFaceAndSave(bitmap: Bitmap, base64: String) {
-        val options = FaceDetectorOptions.Builder()
-            .setPerformanceMode(FaceDetectorOptions.PERFORMANCE_MODE_FAST)
-            .setClassificationMode(FaceDetectorOptions.CLASSIFICATION_MODE_ALL) // detect eyes open/closed
-            .setMinFaceSize(0.15f) // face must be at least 15% of frame
-            .build()
-
-        val detector  = FaceDetection.getClient(options)
-        val image     = InputImage.fromBitmap(bitmap, 0)
-
-        detector.process(image)
-            .addOnSuccessListener { faces ->
-                bitmap.recycle()
-                when {
-                    faces.isEmpty() -> {
-                        // No face detected
-                        btn.isEnabled  = true
-                        status.text    = "No Face Detected ❌"
-                        subStatus.text = "Please take a clear selfie with your face visible."
-                        Toast.makeText(this, "No face found. Please retake selfie.", Toast.LENGTH_LONG).show()
-                    }
-                    faces.size > 1 -> {
-                        // Multiple faces
-                        btn.isEnabled  = true
-                        status.text    = "Multiple Faces Detected ❌"
-                        subStatus.text = "Only your face should be visible. Please retake selfie alone."
-                        Toast.makeText(this, "Multiple faces found. Please be alone in the selfie.", Toast.LENGTH_LONG).show()
-                    }
-                    else -> {
-                        // Exactly 1 face — check eyes open probability
-                        val face = faces[0]
-                        val leftEyeOpen  = face.leftEyeOpenProbability  ?: 1f
-                        val rightEyeOpen = face.rightEyeOpenProbability ?: 1f
-
-                        if (leftEyeOpen < 0.3f && rightEyeOpen < 0.3f) {
-                            // Both eyes closed — likely a photo of a photo or sleeping
-                            btn.isEnabled  = true
-                            status.text    = "Eyes Not Detected ❌"
-                            subStatus.text = "Please open your eyes and retake the selfie."
-                            Toast.makeText(this, "Please open your eyes and retake selfie.", Toast.LENGTH_LONG).show()
-                        } else {
-                            // ✅ Real face, eyes open — proceed to save attendance
-                            status.text    = "Face Verified ✅"
-                            subStatus.text = "Saving attendance..."
-                            getNetworkTime { secureDate ->
-                                if (isCheckedIn) saveCheckOut(base64, secureDate)
-                                else saveCheckIn(base64, secureDate)
-                            }
-                        }
-                    }
-                }
-                detector.close()
-            }
-            .addOnFailureListener { e ->
-                bitmap.recycle()
-                detector.close()
-                // ML Kit failed — save without face check (don't block employee)
-                android.util.Log.w("AttendanceActivity", "ML Kit face detection failed: ${e.message}")
-                getNetworkTime { secureDate ->
-                    if (isCheckedIn) saveCheckOut(base64, secureDate)
-                    else saveCheckIn(base64, secureDate)
-                }
-            }
     }
 
     // Encode image file URI to Base64 (compressed & downsampled to save memory)
@@ -655,9 +781,9 @@ class AttendanceActivity : AppCompatActivity() {
         // Fix rotation using EXIF
         val rotatedBitmap = try {
             val exifStream = contentResolver.openInputStream(uri)
-            val exif = ExifInterface(exifStream!!)
-            exifStream.close()
-            val rotation = when (exif.getAttributeInt(ExifInterface.TAG_ORIENTATION, ExifInterface.ORIENTATION_NORMAL)) {
+            val exif = if (exifStream != null) ExifInterface(exifStream) else null
+            exifStream?.close()
+            val rotation = when (exif?.getAttributeInt(ExifInterface.TAG_ORIENTATION, ExifInterface.ORIENTATION_NORMAL)) {
                 ExifInterface.ORIENTATION_ROTATE_90  -> 90f
                 ExifInterface.ORIENTATION_ROTATE_180 -> 180f
                 ExifInterface.ORIENTATION_ROTATE_270 -> 270f
@@ -716,7 +842,7 @@ class AttendanceActivity : AppCompatActivity() {
 
     private fun performRetentionCleanup(uid: String) {
         val cal = Calendar.getInstance()
-        cal.add(Calendar.DAY_OF_YEAR, -60)
+        cal.add(Calendar.DAY_OF_YEAR, -45)
         val thresholdDateStr = SimpleDateFormat("yyyy-MM-dd", Locale.getDefault()).format(cal.time)
 
         val db = FirebaseFirestore.getInstance()
@@ -872,10 +998,10 @@ class AttendanceActivity : AppCompatActivity() {
                 val m = parts[1].toInt()
                 val s = if (parts.size > 2) parts[2].toInt() else 0
                 val totalSeconds = h * 3600 + m * 60 + s
-                // 11:05:01 to 11:15:00
-                // 11:05:00 is 39900 seconds
+                // 11:00:01 to 11:15:00
+                // 11:00:00 is 39600 seconds
                 // 11:15:00 is 40500 seconds
-                return totalSeconds in 39901..40500
+                return totalSeconds in 39601..40500
             }
         } catch (e: Exception) {
             // ignore
@@ -907,12 +1033,16 @@ class AttendanceActivity : AppCompatActivity() {
                 
                 return when {
                     totalSeconds <= 39600 -> "Present" // Up to 11:00:00
-                    totalSeconds <= 39900 -> "Late"    // 11:00:01 to 11:05:00
-                    totalSeconds <= 40500 -> {         // 11:05:01 to 11:15:00
+                    totalSeconds <= 40500 -> {         // 11:00:01 to 11:15:00
                         val priorExceptions = getExceptionCountForCurrentMonth()
-                        if (priorExceptions < 3) "Present" else "Half Day"
+                        if (priorExceptions < 3) {
+                            "Present" // 3 times grace exception in a month
+                        } else {
+                            // After 3 exceptions: up to 11:05:00 is Late, after 11:05:00 is direct Half Day
+                            if (totalSeconds <= 39900) "Late" else "Half Day"
+                        }
                     }
-                    else -> "Half Day"                 // 11:15:01 onwards
+                    else -> "Half Day"                 // 11:15:01 onwards -> direct Half Day
                 }
             }
         } catch (e: Exception) {
@@ -938,12 +1068,15 @@ class AttendanceActivity : AppCompatActivity() {
     }
 
     private fun getNetworkTime(callback: (Date) -> Unit) {
-        val progress = android.app.ProgressDialog(this).apply {
-            setMessage("Verifying secure time...")
-            setCancelable(false)
-            show()
-        }
-        Thread {
+        // Modern AlertDialog instead of deprecated ProgressDialog
+        val progressDialog = MaterialAlertDialogBuilder(this)
+            .setMessage("Verifying secure time...")
+            .setCancelable(false)
+            .create()
+            .also { it.show() }
+
+        // lifecycleScope instead of raw Thread — auto-cancels if Activity destroyed
+        lifecycleScope.launch(Dispatchers.IO) {
             try {
                 val url = java.net.URL("https://www.google.com")
                 val connection = url.openConnection() as java.net.HttpURLConnection
@@ -951,21 +1084,18 @@ class AttendanceActivity : AppCompatActivity() {
                 connection.connectTimeout = 3000
                 connection.readTimeout = 3000
                 val dateHeader = connection.date
-                runOnUiThread {
-                    progress.dismiss()
-                    if (dateHeader > 0) {
-                        callback(Date(dateHeader))
-                    } else {
-                        callback(Date())
-                    }
+                withContext(Dispatchers.Main) {
+                    progressDialog.dismiss()
+                    if (dateHeader > 0) callback(Date(dateHeader))
+                    else callback(Date())
                 }
             } catch (e: Exception) {
-                runOnUiThread {
-                    progress.dismiss()
+                withContext(Dispatchers.Main) {
+                    progressDialog.dismiss()
                     callback(Date())
                 }
             }
-        }.start()
+        }
     }
 
     private fun updateSelfieCardBackground(gradientColors: IntArray) {

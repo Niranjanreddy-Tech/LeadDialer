@@ -75,7 +75,7 @@ class SplashActivity : AppCompatActivity() {
             splashEnded = true
             tryNavigate()
 
-        }, 1800)
+        }, 800)
     }
 
     //  Smooth Entrance Animations
@@ -175,28 +175,61 @@ class SplashActivity : AppCompatActivity() {
         dot.startAnimation(pulse)
     }
 
-    //  Enhanced Root Detection
+    //  Enhanced Root Detection — All Android Versions
     private fun isRooted(): Boolean {
-        val suPaths = listOf("/system/bin/su", "/system/xbin/su", "/sbin/su", "/system/su",
-            "/data/local/xbin/su", "/data/local/bin/su", "/data/local/su")
+
+        // Check 1: su binary in common root paths
+        val suPaths = listOf(
+            "/system/bin/su", "/system/xbin/su", "/sbin/su", "/system/su",
+            "/data/local/xbin/su", "/data/local/bin/su", "/data/local/su",
+            "/system/bin/.ext/.su", "/system/usr/we-need-root/su-backup"
+        )
         if (suPaths.any { File(it).exists() }) return true
 
-        val rootApps = listOf("/system/app/Superuser.apk", "/system/app/SuperSU.apk",
-            "/system/app/Magisk.apk", "/data/app/com.topjohnwu.magisk")
+        // Check 2: Root app APKs on filesystem
+        val rootApps = listOf(
+            "/system/app/Superuser.apk", "/system/app/SuperSU.apk",
+            "/system/app/Magisk.apk", "/data/app/com.topjohnwu.magisk",
+            "/system/app/KingRoot.apk", "/system/app/kinguser.apk"
+        )
         if (rootApps.any { File(it).exists() }) return true
 
-        if (android.os.Build.TAGS != null && android.os.Build.TAGS.contains("test-keys")) return true
+        // Check 3: Test-keys build tag (custom ROM / rooted device)
+        if (android.os.Build.TAGS != null &&
+            android.os.Build.TAGS.contains("test-keys")) return true
 
+        // Check 4: Magisk package installed
+        // Fixed for Android 11+ — requires <queries> entry in AndroidManifest.xml
         try {
             packageManager.getPackageInfo("com.topjohnwu.magisk", 0)
             return true
-        } catch (e: PackageManager.NameNotFoundException) { }
+        } catch (_: PackageManager.NameNotFoundException) { }
 
+        // Check 5: KingRoot / other root managers
+        val rootPackages = listOf(
+            "com.kingroot.kinguser", "com.koushikdutta.superuser",
+            "eu.chainfire.supersu", "com.noshufou.android.su",
+            "com.thirdparty.superuser", "com.yellowes.su"
+        )
+        for (pkg in rootPackages) {
+            try {
+                packageManager.getPackageInfo(pkg, 0)
+                return true
+            } catch (_: PackageManager.NameNotFoundException) { }
+        }
+
+        // Check 6: `which su` shell command — with 1s timeout so it never hangs
         try {
             val process = Runtime.getRuntime().exec(arrayOf("/system/xbin/which", "su"))
-            val reader = java.io.BufferedReader(java.io.InputStreamReader(process.inputStream))
-            if (reader.readLine() != null) return true
-        } catch (e: Exception) { }
+            val finished = process.waitFor(1, java.util.concurrent.TimeUnit.SECONDS)
+            if (finished) {
+                val reader = java.io.BufferedReader(
+                    java.io.InputStreamReader(process.inputStream)
+                )
+                if (reader.readLine() != null) return true
+            }
+            process.destroy()
+        } catch (_: Exception) { }
 
         return false
     }
@@ -285,7 +318,7 @@ class SplashActivity : AppCompatActivity() {
 
         //  5-second timeout so splash never hangs forever when offline.
         val doc = try {
-            withTimeoutOrNull(5_000L) {
+            withTimeoutOrNull(2_000L) {
                 firestore
                     .collection("admins")
                     .document(user.uid)
@@ -300,8 +333,9 @@ class SplashActivity : AppCompatActivity() {
         FirestoreSource.setAdminStatus(isAdminUser)
 
         if (!isAdminUser) {
+            var isHr = false
             val hrDoc = try {
-                withTimeoutOrNull(5_000L) {
+                withTimeoutOrNull(2_000L) {
                     firestore
                         .collection("hrs")
                         .document(user.uid)
@@ -311,6 +345,34 @@ class SplashActivity : AppCompatActivity() {
             } catch (e: Exception) {
                 null
             }
+
+            if (hrDoc != null && hrDoc.exists()) {
+                isHr = true
+            } else {
+                // Check users collection for role or designation
+                val userDoc = try {
+                    withTimeoutOrNull(2_000L) {
+                        firestore
+                            .collection("users")
+                            .document(user.uid)
+                            .get()
+                            .await()
+                    }
+                } catch (e: Exception) {
+                    null
+                }
+                val role = userDoc?.getString("role")?.lowercase() ?: ""
+                val desig = userDoc?.getString("designation")?.lowercase() ?: ""
+                if (role == "hr" || desig.contains("hr")) {
+                    isHr = true
+                } else {
+                    // Fallback to cached SharedPreferences
+                    val prefs = getSharedPreferences(CallManager.PREF_NAME, MODE_PRIVATE)
+                    isHr = prefs.getBoolean("is_hr_user", false)
+                }
+            }
+
+            isHRUser = isHr
             FirestoreSource.setHRStatus(isHRUser, this@SplashActivity)
         } else {
             isHRUser = false
@@ -328,13 +390,6 @@ class SplashActivity : AppCompatActivity() {
         val pref = getSharedPreferences("app", MODE_PRIVATE)
 
         when {
-            //  FIRST TIME
-            pref.getBoolean("firstTime", true) -> {
-                startActivity(
-                    Intent(this, OnboardingActivity::class.java)
-                )
-            }
-
             //  NOT LOGGED IN
             !isLoggedIn -> {
                 startActivity(

@@ -1,4 +1,4 @@
-﻿package com.adyapan.leaddialer
+package com.adyapan.leaddialer
 
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.*
@@ -87,7 +87,7 @@ fun ArchivedLeadsScreen(viewModel: AdminViewModel) {
                 readOnly = true,
                 label = { Text("Employee") },
                 trailingIcon = { ExposedDropdownMenuDefaults.TrailingIcon(expanded = dropdownExpanded) },
-                modifier = Modifier.menuAnchor().fillMaxWidth(),
+                modifier = Modifier.menuAnchor(ExposedDropdownMenuAnchorType.PrimaryNotEditable).fillMaxWidth(),
                 shape = RoundedCornerShape(12.dp)
             )
             ExposedDropdownMenu(

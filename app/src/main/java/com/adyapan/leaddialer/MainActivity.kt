@@ -34,6 +34,9 @@ import com.google.firebase.auth.FirebaseAuth
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.ui.platform.ComposeView
+import androidx.compose.ui.platform.ViewCompositionStrategy
 class MainActivity : AppCompatActivity(),
     NavigationView.OnNavigationItemSelectedListener {
 
@@ -49,22 +52,170 @@ class MainActivity : AppCompatActivity(),
     private lateinit var callViewModel       : CallViewModel
     private lateinit var attendanceViewModel : AttendanceViewModel
 
+    private var isPermissionDialogShowing = false
+    private var hasPromptedRuntimePermissions = false
+
     private val requestPermissionLauncher = registerForActivityResult(
         ActivityResultContracts.RequestMultiplePermissions()
     ) { results ->
+        isPermissionDialogShowing = false
+        hasPromptedRuntimePermissions = true
         val phoneStateOk = results[Manifest.permission.READ_PHONE_STATE] ?: (ContextCompat.checkSelfPermission(this, Manifest.permission.READ_PHONE_STATE) == PackageManager.PERMISSION_GRANTED)
         val callLogOk = results[Manifest.permission.READ_CALL_LOG] ?: (ContextCompat.checkSelfPermission(this, Manifest.permission.READ_CALL_LOG) == PackageManager.PERMISSION_GRANTED)
         if (phoneStateOk && callLogOk) {
             CallMonitorService.start(this)
             android.util.Log.d("MainActivity", "CallMonitorService started after permissions granted")
         }
+        // Post to message queue to completely unwind stack and prevent StackOverflowError
+        window.decorView.post {
+            checkPermissionsSequentially()
+        }
+    }
+
+    /**
+     * Sequential Permission Queue System
+     * Ensures permission dialogs are shown ONE BY ONE sequentially with zero overlap.
+     * Each dialog clearly explains what the permission is for and why it is required.
+     */
+    private fun checkPermissionsSequentially() {
+        if (isPermissionDialogShowing || isFinishing || isDestroyed) return
+
+        // ── STEP 1: Runtime Call & Phone Permissions ──
+        val permsNeeded = mutableListOf<String>()
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+            if (ContextCompat.checkSelfPermission(this, Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED) {
+                permsNeeded += Manifest.permission.POST_NOTIFICATIONS
+            }
+        }
+        if (ContextCompat.checkSelfPermission(this, Manifest.permission.READ_PHONE_STATE) != PackageManager.PERMISSION_GRANTED) {
+            permsNeeded += Manifest.permission.READ_PHONE_STATE
+        }
+        if (ContextCompat.checkSelfPermission(this, Manifest.permission.READ_CALL_LOG) != PackageManager.PERMISSION_GRANTED) {
+            permsNeeded += Manifest.permission.READ_CALL_LOG
+        }
+        if (ContextCompat.checkSelfPermission(this, Manifest.permission.RECORD_AUDIO) != PackageManager.PERMISSION_GRANTED) {
+            permsNeeded += Manifest.permission.RECORD_AUDIO
+        }
+
+        if (permsNeeded.isNotEmpty()) {
+            if (!hasPromptedRuntimePermissions) {
+                isPermissionDialogShowing = true
+                val dialog = MaterialAlertDialogBuilder(this)
+                    .setTitle("Step 1 of 3: Call & Phone Permissions (Mandatory)")
+                    .setMessage(
+                        "⚠️ MANDATORY REQUIREMENT FOR ENTERPRISE CRM USAGE:\n\n" +
+                        "Adyapan CRM requires access to Call Logs, Phone State, and Audio Recording to perform official call tracking:\n\n" +
+                        "1. 📞 Automatic Lead Call Tracking: Automatically detects incoming and outgoing calls made to leads.\n" +
+                        "2. ⏱️ Duration & Record Keeping: Measures talk time and automatically updates call stats for company performance reports.\n" +
+                        "3. 🎙️ AI Voice Call Summary: Records call audio to generate automated call summaries for your team.\n\n" +
+                        "⚠️ IMPLICATIONS OF DENYING: If permissions are not granted, call tracking will not function and your daily work performance will show 0 calls.\n\n" +
+                        "Privacy Guarantee: Your data is strictly used for official internal CRM logging and is never shared externally."
+                    )
+                    .setCancelable(false)
+                    .setPositiveButton("Grant Required Permissions") { d, _ ->
+                        d.dismiss()
+                        requestPermissionLauncher.launch(permsNeeded.toTypedArray())
+                    }
+                    .create()
+                dialog.setOnDismissListener {
+                    if (isPermissionDialogShowing) {
+                        isPermissionDialogShowing = false
+                    }
+                }
+                dialog.show()
+                return
+            } else {
+                // Permissions were denied in system popup — direct user to App Settings (prevents recursive prompt loop)
+                isPermissionDialogShowing = true
+                val dialog = MaterialAlertDialogBuilder(this)
+                    .setTitle("Permissions Required in App Settings")
+                    .setMessage(
+                        "⚠️ CALL PERMISSIONS DENIED:\n\n" +
+                        "Adyapan CRM requires Call Log & Phone permissions to track calls. Please enable them in App Settings:\n\n" +
+                        "1. Tap 'Open Settings' below.\n" +
+                        "2. Select 'Permissions'.\n" +
+                        "3. Allow Call logs, Phone, and Microphone."
+                    )
+                    .setCancelable(false)
+                    .setPositiveButton("Open Settings") { d, _ ->
+                        d.dismiss()
+                        isPermissionDialogShowing = false
+                        hasPromptedRuntimePermissions = false // Reset so when returning from Settings it re-checks
+                        try {
+                            val intent = Intent(android.provider.Settings.ACTION_APPLICATION_DETAILS_SETTINGS).apply {
+                                data = android.net.Uri.fromParts("package", packageName, null)
+                            }
+                            startActivity(intent)
+                        } catch (_: Exception) {}
+                    }
+                    .create()
+                dialog.setOnDismissListener {
+                    if (isPermissionDialogShowing) {
+                        isPermissionDialogShowing = false
+                    }
+                }
+                dialog.show()
+                return
+            }
+        } else {
+            CallMonitorService.start(this)
+        }
+
+        // ── STEP 2: Display Over Other Apps (SYSTEM_ALERT_WINDOW) ──
+        if (!android.provider.Settings.canDrawOverlays(this)) {
+            isPermissionDialogShowing = true
+            val dialog = MaterialAlertDialogBuilder(this)
+                .setTitle("Step 2 of 3: Display Over Other Apps (Mandatory)")
+                .setMessage(
+                    "⚠️ MANDATORY REQUIREMENT FOR POST-CALL POPUP:\n\n" +
+                    "Adyapan CRM requires 'Display over other apps' permission to present post-call logging windows on your screen:\n\n" +
+                    "1. 📱 Post-Call Quick Popup: Automatically displays a pop-up window immediately after every call ends so you can select lead status ('Connected', 'Busy', 'Interested').\n" +
+                    "2. ⚡ Speed & Efficiency: Allows updating lead status instantly without needing to manually open the app after each call.\n\n" +
+                    "⚠️ IMPLICATIONS OF DENYING: Without this permission, post-call popups cannot appear on your phone, resulting in missing call logs.\n\n" +
+                    "Please tap 'Enable in Settings' below and turn ON 'Allow display over other apps' for Adyapan."
+                )
+                .setCancelable(false)
+                .setPositiveButton("Enable in Settings") { d, _ ->
+                    d.dismiss()
+                    isPermissionDialogShowing = false
+                    val intent = Intent(
+                        android.provider.Settings.ACTION_MANAGE_OVERLAY_PERMISSION,
+                        android.net.Uri.parse("package:$packageName")
+                    )
+                    startActivity(intent)
+                }
+                .create()
+            dialog.setOnDismissListener {
+                if (isPermissionDialogShowing) {
+                    isPermissionDialogShowing = false
+                }
+            }
+            dialog.show()
+            return
+        }
+
+        // ── STEP 3: Allow Background Access (Battery Optimization) ──
+        if (AppStartupHelper.shouldShowBatteryGuide(this)) {
+            isPermissionDialogShowing = true
+            AppStartupHelper.checkAndShowBatteryGuide(this) {
+                isPermissionDialogShowing = false
+            }
+            return
+        }
     }
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
 
-        // Force status bar color to milky-white (prevents fitsSystemWindows DrawerLayout from drawing orange status bar background)
+        // Disable edge-to-edge
+        // This ensures status bar stays clean and content doesn't bleed behind it
+        androidx.core.view.WindowCompat.setDecorFitsSystemWindows(window, true)
+
+        // Force status bar color to match theme background
+        @Suppress("DEPRECATION")
         window.statusBarColor = android.graphics.Color.parseColor("#F8F8F5")
+        androidx.core.view.WindowInsetsControllerCompat(window, window.decorView)
+            .isAppearanceLightStatusBars = true
 
         setContentView(R.layout.activity_main)
 
@@ -91,92 +242,15 @@ class MainActivity : AppCompatActivity(),
             }
         }
 
+        // Start sequential permission queue
+        checkPermissionsSequentially()
 
-        // Prominent Disclosure before requesting sensitive permissions
-        val permsNeeded = mutableListOf<String>()
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
-            if (ContextCompat.checkSelfPermission(this, Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED) {
-                permsNeeded += Manifest.permission.POST_NOTIFICATIONS
-            }
-        }
-        if (ContextCompat.checkSelfPermission(this, Manifest.permission.READ_PHONE_STATE) != PackageManager.PERMISSION_GRANTED) {
-            permsNeeded += Manifest.permission.READ_PHONE_STATE
-        }
-        if (ContextCompat.checkSelfPermission(this, Manifest.permission.READ_CALL_LOG) != PackageManager.PERMISSION_GRANTED) {
-            permsNeeded += Manifest.permission.READ_CALL_LOG
-        }
-        if (ContextCompat.checkSelfPermission(this, Manifest.permission.RECORD_AUDIO) != PackageManager.PERMISSION_GRANTED) {
-            permsNeeded += Manifest.permission.RECORD_AUDIO
-        }
 
-        if (permsNeeded.isNotEmpty()) {
-            if (permsNeeded.contains(Manifest.permission.READ_CALL_LOG) || permsNeeded.contains(Manifest.permission.READ_PHONE_STATE)) {
-                // Show Prominent Disclosure for Call Logs and Phone State
-                MaterialAlertDialogBuilder(this)
-                    .setTitle("Permission Required")
-                    .setMessage("Adyapan is an Enterprise CRM app. We need access to your Call Logs and Phone State to automatically track incoming and outgoing calls with leads, update their connection status, and log call durations for reporting. This data is strictly used for your internal CRM productivity and is not shared with unauthorized third parties.\n\nPlease grant these permissions on the next screen to enable automatic call tracking.")
-                    .setCancelable(false)
-                    .setPositiveButton("I Understand") { _, _ ->
-                        requestPermissionLauncher.launch(permsNeeded.toTypedArray())
-                    }
-                    .setNegativeButton("Cancel") { dialog, _ ->
-                        dialog.dismiss()
-                    }
-                    .show()
-            } else {
-                requestPermissionLauncher.launch(permsNeeded.toTypedArray())
-            }
-        } else {
-            // Already granted on start
-            CallMonitorService.start(this)
-            android.util.Log.d("MainActivity", "CallMonitorService started on onCreate (permissions already granted)")
-        }
-
-        // Check for SYSTEM_ALERT_WINDOW (Display over other apps)
-        if (!android.provider.Settings.canDrawOverlays(this)) {
-            MaterialAlertDialogBuilder(this)
-                .setTitle("Display Over Other Apps")
-                .setMessage("To show the quick-action call popup after a call ends, please enable 'Display over other apps' for Adyapan in the settings.")
-                .setPositiveButton("Go to Settings") { _, _ ->
-                    val intent = Intent(
-                        android.provider.Settings.ACTION_MANAGE_OVERLAY_PERMISSION,
-                        android.net.Uri.parse("package:$packageName")
-                    )
-                    startActivity(intent)
-                }
-                .setNegativeButton("Cancel", null)
-                .show()
-        }
-
-        // Android 14+ (API 34): USE_FULL_SCREEN_INTENT must be explicitly granted.
-        // Without it, the call-ended popup shows as a banner instead of opening directly.
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE) { // API 34
-            val nm = getSystemService(Context.NOTIFICATION_SERVICE) as android.app.NotificationManager
-            if (!nm.canUseFullScreenIntent()) {
-                MaterialAlertDialogBuilder(this)
-                    .setTitle("Enable Call Popup (Android 14)")
-                    .setMessage(
-                        "Your phone runs Android 14+.\n\n" +
-                        "To ensure the call status popup always appears automatically after every call, " +
-                        "please enable 'Allow full-screen intents' for Adyapan in Settings.\n\n" +
-                        "Without this, you will only see a notification banner instead of the popup."
-                    )
-                    .setCancelable(false)
-                    .setPositiveButton("Open Settings") { _, _ ->
-                        val intent = Intent(
-                            android.provider.Settings.ACTION_MANAGE_APP_USE_FULL_SCREEN_INTENT,
-                            android.net.Uri.parse("package:$packageName")
-                        )
-                        startActivity(intent)
-                    }
-                    .setNegativeButton("Later", null)
-                    .show()
-            }
-        }
 
 
         toolbar      = findViewById(R.id.toolbar)
         drawerLayout = findViewById(R.id.drawerLayout)
+        drawerLayout.setStatusBarBackgroundColor(android.graphics.Color.parseColor("#F8F8F5"))
         navView      = findViewById(R.id.navView)
         bottomNav    = findViewById(R.id.bottomNav)
         islandNav    = findViewById(R.id.islandNavBar)
@@ -194,6 +268,33 @@ class MainActivity : AppCompatActivity(),
 
         navView.setNavigationItemSelectedListener(this)
 
+        val headerView = navView.getHeaderView(0)
+        if (headerView != null) {
+            val tvUserName     = headerView.findViewById<TextView>(R.id.tvDrawerUserName)
+            val tvUserEmail    = headerView.findViewById<TextView>(R.id.tvDrawerUserEmail)
+            val tvAvatarInitial = headerView.findViewById<TextView>(R.id.tvDrawerAvatarInitial)
+            val imgAvatarBall  = headerView.findViewById<com.google.android.material.imageview.ShapeableImageView>(R.id.imgDrawerAvatarBall)
+
+            val currentUser = com.google.firebase.auth.FirebaseAuth.getInstance().currentUser
+            val name  = currentUser?.displayName?.ifBlank { null }
+                ?: LoginPage.getEncryptedPrefs(this).getString("user_name", "Employee") ?: "Employee"
+            val email = currentUser?.email?.ifBlank { null } ?: "employee@adyapan.in"
+
+            tvUserName?.text  = name
+            tvUserEmail?.text = email
+
+            // Show initial letter avatar (hide cartoon ball)
+            val initial = name.trim().firstOrNull()?.uppercaseChar()?.toString() ?: "E"
+            tvAvatarInitial?.text = initial
+            tvAvatarInitial?.visibility = android.view.View.VISIBLE
+            imgAvatarBall?.visibility   = android.view.View.GONE
+
+            headerView.setOnClickListener {
+                drawerLayout.closeDrawer(androidx.core.view.GravityCompat.START)
+                loadFragment(ProfileFragment(), "Profile")
+            }
+        }
+
         val tvPrivacyPolicy = findViewById<TextView>(R.id.tvDrawerPrivacyPolicy)
         tvPrivacyPolicy?.setOnClickListener {
             try {
@@ -208,6 +309,12 @@ class MainActivity : AppCompatActivity(),
         val btnProfile = findViewById<ImageButton>(R.id.btnProfile)
         btnProfile.setOnClickListener {
             loadFragment(ProfileFragment(), "Profile")
+        }
+
+        // ── Notification Bell ────────────────────────────────────────────────
+        val btnNotifications = findViewById<ImageButton>(R.id.btnNotifications)
+        btnNotifications?.setOnClickListener {
+            showNotificationsDialog()
         }
 
         if (savedInstanceState == null) {
@@ -254,7 +361,12 @@ class MainActivity : AppCompatActivity(),
                     view.animate().scaleX(1f).scaleY(1f).setDuration(100).start()
                     if (!isDragging) {
                         // Handle as a click
-                        startActivity(Intent(this, DialerActivity::class.java))
+                        startActivity(
+                            Intent(this, DialerActivity::class.java).apply {
+                                // SINGLE_TOP: reuse existing Dialer, don't create duplicate on back stack
+                                addFlags(Intent.FLAG_ACTIVITY_SINGLE_TOP)
+                            }
+                        )
                     }
                     true
                 }
@@ -395,6 +507,8 @@ class MainActivity : AppCompatActivity(),
     // Admin ko fresh data milta hai bina real-time Firebase reads ke
     override fun onStop() {
         super.onStop()
+        // Cancel glow animation to prevent battery drain in background
+        dialGlowAnimator?.cancel()
         val isAdmin = FirestoreSource.isAdmin
         if (!isAdmin) {
             // Sirf employee ke liye sync — admin ka data RTDB se aata hai directly
@@ -410,18 +524,44 @@ class MainActivity : AppCompatActivity(),
 
     override fun onResume() {
         super.onResume()
+        // Force white status bar every time MainActivity comes to foreground
+        // (prevents orange bleeding from DrawerLayout colorPrimary or other activities)
+        @Suppress("DEPRECATION")
         window.statusBarColor = android.graphics.Color.parseColor("#F8F8F5")
+        androidx.core.view.WindowInsetsControllerCompat(window, window.decorView)
+            .isAppearanceLightStatusBars = true
+        checkAndShowCallPopup()
+        checkPermissionsSequentially()
+    }
+
+    override fun onWindowFocusChanged(hasFocus: Boolean) {
+        super.onWindowFocusChanged(hasFocus)
+        // Restore white status bar whenever window regains focus
+        // (BottomSheetDialog / other dialogs can leave orange scrim on status bar)
+        if (hasFocus) {
+            @Suppress("DEPRECATION")
+            window.statusBarColor = android.graphics.Color.parseColor("#F8F8F5")
+            androidx.core.view.WindowInsetsControllerCompat(window, window.decorView)
+                .isAppearanceLightStatusBars = true
+        }
+    }
+
+    override fun onStart() {
+        super.onStart()
         checkAndShowCallPopup()
         syncBottomNavSelection()
 
-        // ── OEM Battery Guide (Vivo/Xiaomi/OPPO/Samsung) — first launch only ──
-        AppStartupHelper.checkAndShowBatteryGuide(this)
+        // ── Sequential Permission Queue (Runtime, Overlay, Battery) ──
+        checkPermissionsSequentially()
 
         // ── Startup Healer — fix any duration=0 call records from last 48h ──
         AppStartupHelper.healZeroDurationRecords(this)
 
         // ── Old Leads Cleanup — delete called leads >7 days from phone storage ──
         AppStartupHelper.cleanOldLeadsFromRoom(this)
+
+        // ── Offline Call Records Sync — Push any unsynced today calls to Firebase ──
+        AppStartupHelper.syncPendingCallsToFirebase(this)
 
         // ── Re-show popup if employee hasn't responded to a previous call ────
         if (!pendingPopupShownThisSession && CallPopupNotifier.hasPending(this)) {
@@ -457,25 +597,26 @@ class MainActivity : AppCompatActivity(),
         val isPending = prefs.getBoolean(CallManager.KEY_PENDING, false)
 
         // ── FIX: callActive resets to false when app is KILLED then reopened ──
-        // KEY_PENDING persists in SharedPrefs across process kills.
-        // Old guard:  if (!callActive) return   ← breaks when app is killed
-        // New guard:  skip ONLY if both are false (receiver already handled it)
         if (!CallManager.callActive && !isPending) return
 
-        val record = CallManager.checkOnResume(this)
-        Log.d("MainActivity", "checkCallPopup (fallback): record=$record | callActive=${CallManager.callActive} | isPending=$isPending")
+        lifecycleScope.launch(Dispatchers.IO) {
+            val record = CallManager.checkOnResume(this@MainActivity)
+            Log.d("MainActivity", "checkCallPopup (fallback): record=$record | callActive=${CallManager.callActive} | isPending=$isPending")
 
-        if (record != null) {
-            CallManager.callActive = false
-            val calledAtStr = SimpleDateFormat("hh:mm a", Locale.getDefault()).format(Date(record.calledAt))
-            showCallStatusDialog(record, calledAtStr)
-            CalledNumbersCache.clear(this)
-        } else {
-            // ── Catch-all duration fix ───────────────────────────────────────
-            // If popup logic fails but we know a call happened (isPending=true),
-            // at minimum fix the duration=0 in the preliminary record from CallLog.
-            if (isPending) {
-                fixPreliminaryRecordDurationFromCallLog(prefs)
+            if (record != null) {
+                CallManager.callActive = false
+                val calledAtStr = SimpleDateFormat("hh:mm a", Locale.getDefault()).format(Date(record.calledAt))
+                withContext(Dispatchers.Main) {
+                    if (!isFinishing && !isDestroyed) {
+                        showCallStatusDialog(record, calledAtStr)
+                        CalledNumbersCache.clear(this@MainActivity)
+                    }
+                }
+            } else {
+                // ── Catch-all duration fix ───────────────────────────────────────
+                if (isPending) {
+                    fixPreliminaryRecordDurationFromCallLog(prefs)
+                }
             }
         }
     }
@@ -574,10 +715,12 @@ class MainActivity : AppCompatActivity(),
                 if (frag is LeadsFragment) {
                     frag.showWhatsAppDialog(record, selected)
                 } else {
+                    // Use commitAllowingStateLoss to prevent IllegalStateException
+                    // when Activity state is already saved (e.g., app briefly backgrounded)
                     supportFragmentManager
                         .beginTransaction()
                         .replace(R.id.fragmentContainer, LeadsFragment())
-                        .commitNow()
+                        .commitAllowingStateLoss()
                     val newFrag = supportFragmentManager.findFragmentById(R.id.fragmentContainer)
                     if (newFrag is LeadsFragment) {
                         newFrag.showWhatsAppDialog(record, selected)
@@ -597,69 +740,68 @@ class MainActivity : AppCompatActivity(),
     }
 
     override fun onNavigationItemSelected(item: MenuItem): Boolean {
-        when (item.itemId) {
-
-            R.id.navDashboard -> {
-                loadFragment(DashboardFragment(), "Dashboard")
-                islandNav.setSelectedItemId(R.id.nav_home)
-            }
-
-            R.id.navLeads -> {
-                loadFragment(LeadsFragment(), "Leads")
-                islandNav.setSelectedItemId(R.id.nav_lead)
-            }
-
-            R.id.navCallHistory -> {
-                loadFragment(CallHistoryFragment(), "Call History")
-                islandNav.setSelectedItemId(R.id.nav_center)
-            }
-
-            R.id.navReports -> {
-                // Clear backstack when switching to Reports from nav drawer
-                supportFragmentManager.popBackStack(null,
-                    androidx.fragment.app.FragmentManager.POP_BACK_STACK_INCLUSIVE)
-                loadFragment(ReportsFragment(), "Reports")
-            }
-
-            R.id.navInbox -> {
-                loadFragment(InboxFragment(), "Inbox")
-            }
-
-            R.id.navDocuments -> {
-                loadFragment(EmployeeDocumentsFragment(), "Documents")
-            }
-
-
-            R.id.navSettings -> {
-                loadFragment(SettingsFragment(), "Settings")
-            }
-
-            R.id.navLogout -> {
-                MaterialAlertDialogBuilder(this)
-                    .setTitle("Logout")
-                    .setMessage("Are you sure you want to logout?")
-                    .setPositiveButton("Logout") { dialog, which ->
-                        val progressDialog = MaterialAlertDialogBuilder(this)
-                            .setTitle("Syncing Data")
-                            .setMessage("Uploading pending call records to cloud before logout...")
-                            .setCancelable(false)
-                            .create()
-                        progressDialog.show()
-
-                        LoginPage.logout(this) {
-                            progressDialog.dismiss()
-                            val intent = Intent(this, LoginPage::class.java)
-                            intent.flags = Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TASK
-                            startActivity(intent)
-                            finish()
-                        }
-                    }
-                    .setNegativeButton("Cancel", null)
-                    .show()
-            }
-        }
-
+        // Close drawer first → then load fragment for smooth animation
         drawerLayout.closeDrawer(GravityCompat.START)
+
+        drawerLayout.addDrawerListener(object : DrawerLayout.SimpleDrawerListener() {
+            override fun onDrawerClosed(drawerView: android.view.View) {
+                drawerLayout.removeDrawerListener(this)
+                when (item.itemId) {
+                    R.id.navDashboard -> {
+                        loadFragment(DashboardFragment(), "Dashboard")
+                        islandNav.setSelectedItemId(R.id.nav_home)
+                    }
+                    R.id.navLeads -> {
+                        loadFragment(LeadsFragment(), "Leads")
+                        islandNav.setSelectedItemId(R.id.nav_lead)
+                    }
+                    R.id.navCallHistory -> {
+                        loadFragment(CallHistoryFragment(), "Call History")
+                        islandNav.setSelectedItemId(R.id.nav_center)
+                    }
+                    R.id.navReports -> {
+                        supportFragmentManager.popBackStack(null,
+                            androidx.fragment.app.FragmentManager.POP_BACK_STACK_INCLUSIVE)
+                        loadFragment(ReportsFragment(), "Reports")
+                    }
+                    R.id.navInbox -> {
+                        loadFragment(InboxFragment(), "Inbox")
+                        // Inbox has no IslandNav equivalent — deselect all
+                        islandNav.setSelectedItemId(-1)
+                    }
+                    R.id.navDocuments -> {
+                        loadFragment(EmployeeDocumentsFragment(), "Documents")
+                        islandNav.setSelectedItemId(-1)
+                    }
+                    R.id.navSettings -> {
+                        loadFragment(SettingsFragment(), "Settings")
+                        islandNav.setSelectedItemId(-1)
+                    }
+                    R.id.navLogout -> {
+                        MaterialAlertDialogBuilder(this@MainActivity)
+                            .setTitle("Logout")
+                            .setMessage("Are you sure you want to logout?")
+                            .setPositiveButton("Logout") { _, _ ->
+                                val progressDialog = MaterialAlertDialogBuilder(this@MainActivity)
+                                    .setTitle("Syncing Data")
+                                    .setMessage("Uploading pending call records to cloud before logout...")
+                                    .setCancelable(false)
+                                    .create()
+                                progressDialog.show()
+                                LoginPage.logout(this@MainActivity) {
+                                    progressDialog.dismiss()
+                                    val intent = Intent(this@MainActivity, LoginPage::class.java)
+                                    intent.flags = Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TASK
+                                    startActivity(intent)
+                                    finish()
+                                }
+                            }
+                            .setNegativeButton("Cancel", null)
+                            .show()
+                    }
+                }
+            }
+        })
         return true
     }
 
@@ -667,6 +809,40 @@ class MainActivity : AppCompatActivity(),
         drawerLayout.openDrawer(GravityCompat.START)
     }
 
+    // ── Notification Dialog (Compose) ────────────────────────────────────────
+    private fun showNotificationsDialog() = showNotificationsDialogPublic()
+
+    fun showNotificationsDialogPublic() {
+        val dialog = BottomSheetDialog(this)
+
+        // Disable edge-to-edge so Material3 BottomSheetDialog doesn't
+        // make status bar transparent (which bleeds the orange scrim through)
+        dialog.window?.apply {
+            @Suppress("DEPRECATION")
+            statusBarColor = android.graphics.Color.parseColor("#F8F8F5")
+            androidx.core.view.WindowInsetsControllerCompat(this, decorView)
+                .isAppearanceLightStatusBars = true
+        }
+
+        // Restore activity status bar to white after dialog closes
+        dialog.setOnDismissListener {
+            @Suppress("DEPRECATION")
+            window.statusBarColor = android.graphics.Color.parseColor("#F8F8F5")
+            androidx.core.view.WindowInsetsControllerCompat(window, window.decorView)
+                .isAppearanceLightStatusBars = true
+        }
+
+        val cv = ComposeView(this).apply {
+            setViewCompositionStrategy(ViewCompositionStrategy.DisposeOnDetachedFromWindow)
+            setContent {
+                MaterialTheme {
+                    NotificationsContent(onDismiss = { dialog.dismiss() })
+                }
+            }
+        }
+        dialog.setContentView(cv)
+        dialog.show()
+    }
     internal fun loadFragment(fragment: Fragment, title: String) {
         val container = findViewById<android.widget.FrameLayout>(R.id.fragmentContainer)
         val params = container.layoutParams as android.widget.RelativeLayout.LayoutParams

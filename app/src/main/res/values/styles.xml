@@ -8,6 +8,21 @@
         <item name="android:fontFamily">@font/poppins</item>
     </style>
 
+    <!-- Sidebar nav item text style -->
+    <style name="NavItemTextStyle" parent="TextAppearance.MaterialComponents.Body2">
+        <item name="android:textSize">13sp</item>
+        <item name="android:fontFamily">@font/poppins</item>
+        <item name="android:textStyle">normal</item>
+    </style>
+
+    <!-- NavigationView white theme override — removes Material orange/primary tint -->
+    <style name="NavViewWhiteTheme">
+        <item name="colorPrimary">#FFFFFF</item>
+        <item name="colorPrimaryVariant">#FFFFFF</item>
+        <item name="android:colorBackground">#FFFFFF</item>
+    </style>
+
+
     <style name="AdminTabTextStyle" parent="TextAppearance.Design.Tab">
         <item name="android:textSize">13sp</item>
         <item name="android:textStyle">bold</item>

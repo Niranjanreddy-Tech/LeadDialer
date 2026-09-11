@@ -66,10 +66,18 @@ class LeadDialerApp : Application() {
 
         ThemeManager.applyTheme(this)
 
+        // ── Process Guard ───────────────────────────────────────────────────────
+        // CrashReportActivity runs in a SEPARATE process (:crash).
+        // Firebase is NOT initialized there — so we must skip all Firebase
+        // calls if we are running in the :crash process.
+        val processName = getCurrentProcessName()
+        if (processName != null && processName.endsWith(":crash")) {
+            // Crash-reporter process: skip Firebase & WorkManager completely.
+            return
+        }
+
         //  SECURITY FIX: Initialize Firebase App Check with Play Integrity
         // This prevents bots and unauthorized clients from accessing Firebase APIs.
-        // In debug/testing, DebugAppCheckProviderFactory is automatically used
-        // when firebase.json debug token is configured.
         val firebaseAppCheck = FirebaseAppCheck.getInstance()
         if (BuildConfig.DEBUG) {
             // Debug builds: use debug provider (requires debug token in Firebase console)
@@ -88,11 +96,28 @@ class LeadDialerApp : Application() {
         // ── Firebase RTDB Offline Persistence ──────────────────────────────────
         // Jab network off ho tab bhi sare Firebase writes disk par queue hote hain.
         // Jaise hi internet wapas aata hai, Firebase KHUD APNE AAP sync kar deta hai.
-        // Iska matlab: employee offline ho kar bhi calls save kar sakta hai —
-        // aur network aate hi admin portal par turant dikh jaata hai.
         FirebaseDatabase.getInstance().setPersistenceEnabled(true)
 
         scheduleSelfieCleanup()
+        scheduleLeadCleanup()
+    }
+
+    /**
+     * Returns the name of the current process, e.g. "com.adyapan.leaddialer" or
+     * "com.adyapan.leaddialer:crash".
+     */
+    private fun getCurrentProcessName(): String? {
+        // API 28+: use the fast built-in method
+        if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.P) {
+            return getProcessName()
+        }
+        // Fallback for older APIs: read from /proc/self/cmdline
+        return try {
+            val cmdline = java.io.File("/proc/self/cmdline").readBytes()
+            String(cmdline).trim('\u0000').trim()
+        } catch (e: Exception) {
+            null
+        }
     }
 
     /**
@@ -107,6 +132,23 @@ class LeadDialerApp : Application() {
 
         WorkManager.getInstance(this).enqueueUniquePeriodicWork(
             AttendanceSelfieCleanupWorker.WORK_NAME,
+            ExistingPeriodicWorkPolicy.KEEP,
+            cleanupRequest
+        )
+    }
+
+    /**
+     * हर 7 दिन में पुराने (non-sales) leads delete होंगे।
+     * salesDone=true leads हमेशा safe रहेंगे।
+     */
+    private fun scheduleLeadCleanup() {
+        val cleanupRequest = PeriodicWorkRequestBuilder<LeadCleanupWorker>(
+            repeatInterval = 7L,
+            repeatIntervalTimeUnit = TimeUnit.DAYS
+        ).build()
+
+        WorkManager.getInstance(this).enqueueUniquePeriodicWork(
+            LeadCleanupWorker.WORK_NAME,
             ExistingPeriodicWorkPolicy.KEEP,
             cleanupRequest
         )

@@ -77,6 +77,14 @@ service cloud.firestore {
       }
     }
 
+    // Collection group rule for attendance 'dates' subcollections across all users
+    match /{path=**}/dates/{date} {
+      allow read: if isAdmin() || isHR()
+        || (isAuthenticated() && resource.data.userId == request.auth.uid);
+      allow write: if isAdmin() || isHR()
+        || (isAuthenticated() && request.resource.data.userId == request.auth.uid);
+    }
+
     // ── 6. Leave Requests ─────────────────────────────────────────────────
     match /leaveRequests/{requestId} {
       allow read: if isAdmin() || isHR()

@@ -13,125 +13,175 @@ import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.window.Dialog
 import com.google.firebase.firestore.FirebaseFirestore
+import kotlinx.coroutines.tasks.await
 import java.text.SimpleDateFormat
 import java.util.*
 
 @Composable
 fun NotificationsDialog(onDismiss: () -> Unit) {
-    val logs = remember { mutableStateListOf<Map<String, Any>>() }
+    Dialog(onDismissRequest = onDismiss) {
+        NotificationsContent(onDismiss = onDismiss)
+    }
+}
+
+/** Standalone content — used by both Dialog wrapper and BottomSheetDialog (MainActivity). */
+@Composable
+fun NotificationsContent(onDismiss: () -> Unit) {
+    val context = LocalContext.current
+    val announcements = remember { mutableStateListOf<Map<String, Any>>() }
     var loading by remember { mutableStateOf(true) }
 
+    // Fetch announcements ONCE when opened, respecting user's language preference
     LaunchedEffect(Unit) {
-        FirebaseFirestore.getInstance().collection("work_status_logs")
-            .orderBy("timestamp", com.google.firebase.firestore.Query.Direction.DESCENDING)
-            .limit(40)
-            .addSnapshotListener { snap, err ->
-                loading = false
-                if (snap != null) {
-                    logs.clear()
-                    for (doc in snap.documents) {
-                        logs.add(mapOf(
-                            "name" to (doc.getString("employeeName") ?: ""),
-                            "status" to (doc.getString("status") ?: ""),
-                            "reason" to (doc.getString("reason") ?: ""),
-                            "timestamp" to (doc.getLong("timestamp") ?: 0L)
+        val prefs = context.getSharedPreferences("app_lang_prefs", android.content.Context.MODE_PRIVATE)
+        val userLang = prefs.getString("preferred_lang", "en") ?: "en"
+
+        try {
+            val snap = FirebaseFirestore.getInstance()
+                .collection("announcements")
+                .orderBy("createdAt", com.google.firebase.firestore.Query.Direction.DESCENDING)
+                .limit(30)
+                .get()
+                .await()
+
+            loading = false
+            if (snap != null) {
+                announcements.clear()
+                for (doc in snap.documents) {
+                    @Suppress("UNCHECKED_CAST")
+                    val targetLangs  = doc.get("targetLangs") as? List<String>
+                    val targetLangOld = doc.getString("targetLang")
+
+                    val shouldShow = when {
+                        targetLangs   != null -> targetLangs.contains("all") ||
+                                targetLangs.any { it.equals(userLang, ignoreCase = true) }
+                        targetLangOld != null -> targetLangOld == "all" ||
+                                targetLangOld.equals(userLang, ignoreCase = true)
+                        else -> true
+                    }
+                    if (shouldShow) {
+                        @Suppress("UNCHECKED_CAST")
+                        val translations = doc.get("translations") as? Map<String, String>
+                        val textToShow = translations?.get(userLang) ?: doc.getString("text") ?: ""
+
+                        announcements.add(mapOf(
+                            "text"      to textToShow,
+                            "createdAt" to (doc.getLong("createdAt") ?: doc.getLong("timestamp") ?: 0L)
                         ))
                     }
                 }
             }
+        } catch (e: Exception) {
+            loading = false
+            android.util.Log.w("NotificationsContent", "Failed to fetch announcements: ${e.message}")
+        }
     }
 
-    Dialog(onDismissRequest = onDismiss) {
-        Card(
-            shape = RoundedCornerShape(16.dp),
-            colors = CardDefaults.cardColors(containerColor = Color.White),
-            modifier = Modifier
-                .fillMaxWidth()
-                .fillMaxHeight(0.75f)
-                .padding(vertical = 16.dp)
-        ) {
-            Column(modifier = Modifier.padding(16.dp)) {
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
+    Card(
+        shape = RoundedCornerShape(16.dp),
+        colors = CardDefaults.cardColors(containerColor = Color.White),
+        modifier = Modifier
+            .fillMaxWidth()
+            .fillMaxHeight(0.75f)
+            .padding(vertical = 16.dp)
+    ) {
+        Column(modifier = Modifier.padding(16.dp)) {
+
+            // ── Header ───────────────────────────────────────────────────────
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Text("📢", fontSize = 18.sp, modifier = Modifier.padding(end = 8.dp))
                     Text(
-                        text = "Status Notifications",
+                        text = "Announcements",
                         fontSize = 18.sp,
                         fontWeight = FontWeight.Bold,
                         color = Color(0xFF1E293B)
                     )
-                    IconButton(onClick = onDismiss) {
-                        Icon(Icons.Default.Close, contentDescription = "Close")
-                    }
                 }
-                Spacer(modifier = Modifier.height(8.dp))
-                
-                if (loading) {
-                    Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+                IconButton(onClick = onDismiss) {
+                    Icon(
+                        imageVector = Icons.Default.Close,
+                        contentDescription = "Close",
+                        tint = Color(0xFF64748B)
+                    )
+                }
+            }
+
+            HorizontalDivider(
+                modifier = Modifier.padding(vertical = 8.dp),
+                color = Color(0xFFE2E8F0)
+            )
+
+            // ── Body ─────────────────────────────────────────────────────────
+            when {
+                loading -> {
+                    Box(
+                        modifier = Modifier.fillMaxSize(),
+                        contentAlignment = Alignment.Center
+                    ) {
                         CircularProgressIndicator(color = Color(0xFFFF6A00))
                     }
-                } else if (logs.isEmpty()) {
-                    Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-                        Text("No recent notifications", color = Color.Gray, fontSize = 14.sp)
+                }
+                announcements.isEmpty() -> {
+                    Box(
+                        modifier = Modifier.fillMaxSize(),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                            Text("📭", fontSize = 32.sp)
+                            Spacer(modifier = Modifier.height(8.dp))
+                            Text(
+                                text = "No announcements yet",
+                                color = Color(0xFF94A3B8),
+                                fontSize = 14.sp
+                            )
+                        }
                     }
-                } else {
+                }
+                else -> {
                     LazyColumn(
                         verticalArrangement = Arrangement.spacedBy(8.dp),
                         modifier = Modifier.fillMaxSize()
                     ) {
-                        items(logs) { log ->
-                            val name = log["name"] as? String ?: ""
-                            val status = log["status"] as? String ?: ""
-                            val reason = log["reason"] as? String ?: ""
-                            val timestamp = log["timestamp"] as? Long ?: 0L
-                            
-                            val timeStr = SimpleDateFormat("hh:mm a • dd MMM", Locale.getDefault()).format(Date(timestamp))
-                            
+                        items(announcements) { item ->
+                            val text      = item["text"]      as? String ?: ""
+                            val createdAt = item["createdAt"] as? Long   ?: 0L
+                            val timeStr   = SimpleDateFormat(
+                                "dd MMM yyyy • hh:mm a", Locale.getDefault()
+                            ).format(Date(createdAt))
+
                             Card(
-                                shape = RoundedCornerShape(10.dp),
-                                colors = CardDefaults.cardColors(containerColor = Color(0xFFF8FAFC)),
-                                border = BorderStroke(1.dp, Color(0xFFE2E8F0)),
+                                shape  = RoundedCornerShape(12.dp),
+                                colors = CardDefaults.cardColors(
+                                    containerColor = Color(0xFFFFF7ED)   // warm orange tint
+                                ),
+                                border = BorderStroke(1.dp, Color(0xFFFF6A00).copy(alpha = 0.25f)),
                                 modifier = Modifier.fillMaxWidth()
                             ) {
-                                Row(
-                                    modifier = Modifier.padding(12.dp),
-                                    verticalAlignment = Alignment.CenterVertically
-                                ) {
-                                    val iconText = if (status == "inactive") "🔴" else "🟢"
-                                    Text(iconText, fontSize = 18.sp, modifier = Modifier.padding(end = 8.dp))
-                                    Column(modifier = Modifier.weight(1f)) {
-                                        Text(
-                                            text = if (status == "inactive") {
-                                                "$name is Inactive"
-                                            } else {
-                                                "$name is Back Active"
-                                            },
-                                            fontSize = 13.sp,
-                                            fontWeight = FontWeight.Bold,
-                                            color = Color(0xFF0F172A)
-                                        )
-                                        if (status == "inactive" && reason.isNotBlank()) {
-                                            Text(
-                                                text = "Reason: $reason",
-                                                fontSize = 11.sp,
-                                                color = Color(0xFF64748B),
-                                                modifier = Modifier.padding(top = 2.dp)
-                                            )
-                                        }
-                                        Text(
-                                            text = timeStr,
-                                            fontSize = 10.sp,
-                                            color = Color(0xFF94A3B8),
-                                            modifier = Modifier.padding(top = 4.dp)
-                                        )
-                                    }
+                                Column(modifier = Modifier.padding(12.dp)) {
+                                    Text(
+                                        text = text,
+                                        fontSize = 13.sp,
+                                        fontWeight = FontWeight.Medium,
+                                        color = Color(0xFF1E293B),
+                                        lineHeight = 18.sp
+                                    )
+                                    Spacer(modifier = Modifier.height(6.dp))
+                                    Text(
+                                        text = timeStr,
+                                        fontSize = 10.sp,
+                                        color = Color(0xFF94A3B8)
+                                    )
                                 }
                             }
                         }

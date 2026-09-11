@@ -1,9 +1,13 @@
 package com.adyapan.leaddialer
 
+import android.Manifest
 import android.content.Intent
+import android.content.pm.PackageManager
+import android.os.Build
 import android.os.Bundle
 import android.view.View
 import android.widget.Toast
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.activity.viewModels
 import androidx.appcompat.app.AlertDialog
 import androidx.appcompat.app.AppCompatActivity
@@ -15,7 +19,9 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.ArrowForward
 import androidx.compose.material.icons.automirrored.filled.ExitToApp
+import androidx.compose.material.icons.automirrored.filled.Send
 import androidx.compose.material.icons.filled.*
 import androidx.compose.animation.core.*
 import androidx.compose.foundation.interaction.MutableInteractionSource
@@ -40,6 +46,7 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.window.Dialog
+import androidx.core.content.ContextCompat
 import androidx.fragment.app.Fragment
 import com.google.firebase.firestore.FirebaseFirestore
 import java.text.SimpleDateFormat
@@ -48,7 +55,6 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.tasks.await
 import androidx.compose.ui.platform.LocalContext
 import androidx.activity.compose.rememberLauncherForActivityResult
-import androidx.activity.result.contract.ActivityResultContracts
 import com.google.firebase.storage.FirebaseStorage
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
@@ -63,6 +69,7 @@ private val PoppinsFamily = FontFamily(
 
 enum class HRScreen(val title: String, val icon: ImageVector) {
     Dashboard("Dashboard", Icons.Default.Home),
+    CallHistory("Call History", Icons.Default.Call),
     Employees("Employees", Icons.Default.People),
     Recruitment("Recruitment", Icons.Default.Work),
     Attendance("Attendance", Icons.Default.DateRange),
@@ -77,11 +84,26 @@ class HRPanelActivity : AppCompatActivity() {
     private val viewModel: AdminViewModel by viewModels()
     private val selectedScreenState = mutableStateOf(HRScreen.Dashboard)
 
+    // ── Call Monitor permission launcher (same as MainActivity for employees) ──
+    private val callPermissionLauncher = registerForActivityResult(
+        ActivityResultContracts.RequestMultiplePermissions()
+    ) { results ->
+        val phoneOk = results[Manifest.permission.READ_PHONE_STATE]
+            ?: (ContextCompat.checkSelfPermission(this, Manifest.permission.READ_PHONE_STATE) == PackageManager.PERMISSION_GRANTED)
+        val logOk = results[Manifest.permission.READ_CALL_LOG]
+            ?: (ContextCompat.checkSelfPermission(this, Manifest.permission.READ_CALL_LOG) == PackageManager.PERMISSION_GRANTED)
+        if (phoneOk && logOk) {
+            CallMonitorService.startSilent(this)  // HR: no popup, only background record
+            android.util.Log.d("HRPanelActivity", "CallMonitorService started (silent/HR) after permission grant")
+        }
+    }
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         setContentView(R.layout.activity_hr_panel)
 
         // Status bar styling
+        @Suppress("DEPRECATION")
         window.statusBarColor = android.graphics.Color.parseColor("#FFFFFF")
         androidx.core.view.WindowCompat.getInsetsController(window, window.decorView)
             .isAppearanceLightStatusBars = true
@@ -116,6 +138,84 @@ class HRPanelActivity : AppCompatActivity() {
 
         viewModel.setHRPortal(true)
         viewModel.loadAllEmployeeData()
+
+        // ── Start Call Monitor Service for HR (incoming + outgoing call tracking) ──
+        // Same as employee MainActivity — ensures HR call records are logged in Firebase.
+        val phoneGranted = ContextCompat.checkSelfPermission(this, Manifest.permission.READ_PHONE_STATE) == PackageManager.PERMISSION_GRANTED
+        val logGranted   = ContextCompat.checkSelfPermission(this, Manifest.permission.READ_CALL_LOG)   == PackageManager.PERMISSION_GRANTED
+        if (phoneGranted && logGranted) {
+            CallMonitorService.startSilent(this)  // HR: no popup, only background record
+            android.util.Log.d("HRPanelActivity", "CallMonitorService started (silent/HR) — permissions already granted")
+        } else {
+            // Request permissions — result handled in callPermissionLauncher
+            val permsNeeded = mutableListOf<String>()
+            if (!phoneGranted) permsNeeded += Manifest.permission.READ_PHONE_STATE
+            if (!logGranted)   permsNeeded += Manifest.permission.READ_CALL_LOG
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                if (ContextCompat.checkSelfPermission(this, Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED) {
+                    permsNeeded += Manifest.permission.POST_NOTIFICATIONS
+                }
+            }
+            callPermissionLauncher.launch(permsNeeded.toTypedArray())
+        }
+
+        // ── Draggable Green Global Manual Dial FAB for HR ──────────────────
+        val dialContainer = findViewById<android.widget.FrameLayout>(R.id.globalDialBtnContainer)
+        if (dialContainer != null) {
+            var dX = 0f
+            var dY = 0f
+            var isDragging = false
+
+            dialContainer.setOnTouchListener { view, event ->
+                when (event.actionMasked) {
+                    android.view.MotionEvent.ACTION_DOWN -> {
+                        dX = view.x - event.rawX
+                        dY = view.y - event.rawY
+                        isDragging = false
+                        view.animate().scaleX(1.05f).scaleY(1.05f).setDuration(100).start()
+                        true
+                    }
+                    android.view.MotionEvent.ACTION_MOVE -> {
+                        val newX = event.rawX + dX
+                        val newY = event.rawY + dY
+                        if (kotlin.math.abs(view.x - newX) > 10 || kotlin.math.abs(view.y - newY) > 10) {
+                            isDragging = true
+                        }
+                        view.x = newX
+                        view.y = newY
+                        true
+                    }
+                    android.view.MotionEvent.ACTION_UP -> {
+                        view.animate().scaleX(1f).scaleY(1f).setDuration(100).start()
+                        if (!isDragging) {
+                            startActivity(
+                                Intent(this, DialerActivity::class.java).apply {
+                                    flags = Intent.FLAG_ACTIVITY_SINGLE_TOP or Intent.FLAG_ACTIVITY_CLEAR_TOP
+                                }
+                            )
+                        }
+                        true
+                    }
+                    else -> false
+                }
+            }
+
+            val glowView = findViewById<View>(R.id.dialBtnGlow)
+            if (glowView != null) {
+                val scaleX = android.animation.ObjectAnimator.ofFloat(glowView, "scaleX", 1f, 1.5f, 1f)
+                val scaleY = android.animation.ObjectAnimator.ofFloat(glowView, "scaleY", 1f, 1.5f, 1f)
+                val alpha  = android.animation.ObjectAnimator.ofFloat(glowView, "alpha", 0.5f, 0f, 0.5f)
+                scaleX.duration = 1800
+                scaleY.duration = 1800
+                alpha.duration  = 1800
+                scaleX.repeatCount = android.animation.ValueAnimator.INFINITE
+                scaleY.repeatCount = android.animation.ValueAnimator.INFINITE
+                alpha.repeatCount  = android.animation.ValueAnimator.INFINITE
+                val set = android.animation.AnimatorSet()
+                set.playTogether(scaleX, scaleY, alpha)
+                set.start()
+            }
+        }
     }
 
     private fun performLogout() {
@@ -134,6 +234,7 @@ class HRPanelActivity : AppCompatActivity() {
         }
     }
 
+    @Suppress("OVERRIDE_DEPRECATION")
     override fun onBackPressed() {
         val activeFrag = supportFragmentManager.findFragmentById(R.id.adminFragmentContainer)
         if (activeFrag != null) {
@@ -147,6 +248,7 @@ class HRPanelActivity : AppCompatActivity() {
             // Return to main Dashboard screen
             selectedScreenState.value = HRScreen.Dashboard
         } else {
+            @Suppress("DEPRECATION")
             super.onBackPressed()
         }
     }
@@ -223,6 +325,8 @@ fun HRPortalMainLayout(
                                 // Route to fragment or Compose View
                                 if (screen == HRScreen.Employees) {
                                     onFragmentRequested(AdminEmployeesFragment())
+                                } else if (screen == HRScreen.CallHistory) {
+                                    onFragmentRequested(CallHistoryFragment())
                                 } else {
                                     onRestoreComposeRequested()
                                 }
@@ -285,7 +389,13 @@ fun HRPortalMainLayout(
             ) {
                 // Determine screen layout
                 when (selectedScreen) {
-                    HRScreen.Dashboard -> DashboardScreen(viewModel)
+                    HRScreen.Dashboard -> DashboardScreen(
+                        viewModel = viewModel,
+                        onNavigateToLeaves = { onScreenSelected(HRScreen.Leaves) }
+                    )
+                    HRScreen.CallHistory -> {
+                        // Rendered via Fragment overlay (visibility of ComposeView is set to GONE)
+                    }
                     HRScreen.Employees -> {
                         // Rendered via Fragment overlay (visibility of ComposeView is set to GONE)
                     }
@@ -323,7 +433,10 @@ fun HRPortalMainLayout(
 
 // ── 1. DASHBOARD SCREEN ──
 @Composable
-fun DashboardScreen(viewModel: AdminViewModel) {
+fun DashboardScreen(
+    viewModel: AdminViewModel,
+    onNavigateToLeaves: () -> Unit = {}
+) {
     val context = LocalContext.current
     val employees by viewModel.employees.observeAsState(emptyList())
     val userProfiles by viewModel.userProfiles.observeAsState(emptyList())
@@ -410,12 +523,7 @@ fun DashboardScreen(viewModel: AdminViewModel) {
         }
     }
 
-    // Dynamic Top Performers based on salesDone and connected calls
-    val topPerformers = remember(employees) {
-        employees.filter { it.salesDone > 0 || it.connected > 0 }
-            .sortedWith(compareByDescending<EmployeeSummary> { it.salesDone }.thenByDescending { it.connected })
-            .take(3)
-    }
+
 
     // Dynamic Pending Leaves (top 3)
     val pendingLeaves = remember(leaveRequests) {
@@ -572,7 +680,7 @@ fun DashboardScreen(viewModel: AdminViewModel) {
                             )
                         }
                         Icon(
-                            imageVector = Icons.Default.ArrowForward,
+                            imageVector = Icons.AutoMirrored.Filled.ArrowForward,
                             contentDescription = "Go",
                             tint = Color(0xFFFF6A00),
                             modifier = Modifier.size(20.dp)
@@ -676,12 +784,7 @@ fun DashboardScreen(viewModel: AdminViewModel) {
                                 color = Color(0xFFFF6A00),
                                 fontWeight = FontWeight.Bold,
                                 modifier = Modifier.clickable {
-                                    viewModel.employees.value?.firstOrNull()?.let { emp ->
-                                        val intent = Intent(context, AdminEmployeeLeavesActivity::class.java)
-                                            .putExtra("uid", emp.userId)
-                                            .putExtra("name", emp.employeeName)
-                                        context.startActivity(intent)
-                                    }
+                                    onNavigateToLeaves()
                                 }
                             )
                         }
@@ -772,139 +875,7 @@ fun DashboardScreen(viewModel: AdminViewModel) {
                 }
             }
 
-            // Top Performers List (Full-Width Card)
-            item {
-                Box(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .cleanCardEffect(isClickable = false)
-                ) {
-                    Column(modifier = Modifier.padding(18.dp)) {
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.SpaceBetween,
-                            verticalAlignment = Alignment.CenterVertically
-                        ) {
-                            Row(verticalAlignment = Alignment.CenterVertically) {
-                                Text("🏆", fontSize = 16.sp)
-                                Spacer(modifier = Modifier.width(6.dp))
-                                Text(
-                                    text = "Top Performers Today",
-                                    fontSize = 14.sp,
-                                    fontFamily = PoppinsFamily,
-                                    fontWeight = FontWeight.Bold,
-                                    color = Color(0xFF0F172A)
-                                )
-                            }
-                            Text(
-                                text = "View details",
-                                fontSize = 12.sp,
-                                fontFamily = PoppinsFamily,
-                                color = Color(0xFFFF6A00),
-                                fontWeight = FontWeight.Bold,
-                                modifier = Modifier.clickable {
-                                    // Navigate to Sales performance or similar screen
-                                }
-                            )
-                        }
-                        Spacer(modifier = Modifier.height(16.dp))
-                        if (topPerformers.isEmpty()) {
-                            Box(
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .padding(vertical = 12.dp),
-                                contentAlignment = Alignment.Center
-                            ) {
-                                Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                                    Text("💪", fontSize = 32.sp)
-                                    Spacer(modifier = Modifier.height(6.dp))
-                                    Text(
-                                        text = "No stats recorded yet. Push your team to dial! 📞",
-                                        fontSize = 12.sp,
-                                        fontFamily = PoppinsFamily,
-                                        color = Color(0xFF64748B),
-                                        textAlign = TextAlign.Center
-                                    )
-                                }
-                            }
-                        } else {
-                            Column(
-                                verticalArrangement = Arrangement.spacedBy(10.dp)
-                            ) {
-                                topPerformers.forEachIndexed { index, summary ->
-                                    val rankEmoji = when (index) {
-                                        0 -> "🥇"
-                                        1 -> "🥈"
-                                        2 -> "🥉"
-                                        else -> "${index + 1}."
-                                    }
-                                    val initials = summary.employeeName.take(1).uppercase()
-                                    Row(
-                                        verticalAlignment = Alignment.CenterVertically,
-                                        modifier = Modifier
-                                            .fillMaxWidth()
-                                            .clip(RoundedCornerShape(12.dp))
-                                            .background(Color(0xFFF8FAFC))
-                                            .padding(10.dp)
-                                    ) {
-                                        Text(
-                                            text = rankEmoji,
-                                            fontSize = 18.sp,
-                                            modifier = Modifier.width(28.dp)
-                                        )
-                                        Box(
-                                            modifier = Modifier
-                                                .size(36.dp)
-                                                .clip(CircleShape)
-                                                .background(Color(0xFFE0F2FE)),
-                                            contentAlignment = Alignment.Center
-                                        ) {
-                                            Text(
-                                                text = initials,
-                                                color = Color(0xFF0369A1),
-                                                fontWeight = FontWeight.Bold,
-                                                fontSize = 14.sp,
-                                                fontFamily = PoppinsFamily
-                                            )
-                                        }
-                                        Spacer(modifier = Modifier.width(12.dp))
-                                        Column(modifier = Modifier.weight(1f)) {
-                                            Text(
-                                                text = summary.employeeName,
-                                                fontSize = 13.sp,
-                                                fontFamily = PoppinsFamily,
-                                                fontWeight = FontWeight.Bold,
-                                                color = Color(0xFF0F172A)
-                                            )
-                                            Text(
-                                                text = "TL: ${summary.tlName.ifEmpty { "None" }}",
-                                                fontSize = 11.sp,
-                                                fontFamily = PoppinsFamily,
-                                                color = Color(0xFF64748B)
-                                            )
-                                        }
-                                        Column(horizontalAlignment = Alignment.End) {
-                                            Text(
-                                                text = "🔥 ${summary.salesDone} Sales",
-                                                fontSize = 12.sp,
-                                                fontFamily = PoppinsFamily,
-                                                fontWeight = FontWeight.Bold,
-                                                color = Color(0xFF22C55E)
-                                            )
-                                            Text(
-                                                text = "📞 ${summary.connected} Connected",
-                                                fontSize = 10.sp,
-                                                fontFamily = PoppinsFamily,
-                                                color = Color(0xFF64748B)
-                                            )
-                                        }
-                                    }
-                                }
-                            }
-                        }
-                    }
-                }
-            }
+
             item { Spacer(modifier = Modifier.height(16.dp)) }
         }
     }
@@ -1079,14 +1050,12 @@ fun RecruitmentScreen() {
 
     Scaffold(
         floatingActionButton = {
-            if (!isAdmin) {
-                FloatingActionButton(
-                    onClick = { showCreateDialog = true },
-                    containerColor = Color(0xFFFF6A00),
-                    contentColor = Color.White
-                ) {
-                    Icon(Icons.Default.Add, contentDescription = "Create Job Opening")
-                }
+            FloatingActionButton(
+                onClick = { showCreateDialog = true },
+                containerColor = Color(0xFFFF6A00),
+                contentColor = Color.White
+            ) {
+                Icon(Icons.Default.Add, contentDescription = "Create Job Opening")
             }
         }
     ) { padding ->
@@ -1097,7 +1066,7 @@ fun RecruitmentScreen() {
                 .background(Color(0xFFFAF9F6))
         ) {
             // Tab Row
-            TabRow(
+            PrimaryTabRow(
                 selectedTabIndex = selectedTab,
                 containerColor = Color.White,
                 contentColor = Color(0xFFFF6A00)
@@ -1553,6 +1522,7 @@ fun ApplyJobDialog(jobId: String, jobTitle: String, onDismiss: () -> Unit) {
 
 @Composable
 fun ApplicationsTab(applications: List<Map<String, Any>>) {
+    val context = LocalContext.current
     if (applications.isEmpty()) {
         Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
             Column(horizontalAlignment = Alignment.CenterHorizontally) {
@@ -1607,13 +1577,33 @@ fun ApplicationsTab(applications: List<Map<String, Any>>) {
                         if (experience.isNotBlank()) Text("Exp: $experience", fontSize = 11.sp, color = Color(0xFF94A3B8))
                         if (dateStr.isNotBlank()) Text("Applied: $dateStr", fontSize = 10.sp, color = Color(0xFFBDC3C7))
                     }
-                    Box(
-                        modifier = Modifier
-                            .clip(RoundedCornerShape(20.dp))
-                            .background(statusColor.copy(alpha = 0.12f))
-                            .padding(horizontal = 8.dp, vertical = 4.dp)
-                    ) {
-                        Text(status, color = statusColor, fontSize = 11.sp, fontWeight = FontWeight.Bold)
+                    Column(horizontalAlignment = Alignment.End) {
+                        Box(
+                            modifier = Modifier
+                                .clip(RoundedCornerShape(20.dp))
+                                .background(statusColor.copy(alpha = 0.12f))
+                                .padding(horizontal = 8.dp, vertical = 4.dp)
+                        ) {
+                            Text(status, color = statusColor, fontSize = 11.sp, fontWeight = FontWeight.Bold)
+                        }
+                        if (phone.isNotBlank()) {
+                            Spacer(modifier = Modifier.height(8.dp))
+                            IconButton(
+                                onClick = {
+                                    try {
+                                        val intent = Intent(Intent.ACTION_DIAL, android.net.Uri.parse("tel:$phone")).apply {
+                                            addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                                        }
+                                        context.startActivity(intent)
+                                    } catch (e: Exception) {
+                                        android.widget.Toast.makeText(context, "Cannot place call: ${e.message}", android.widget.Toast.LENGTH_SHORT).show()
+                                    }
+                                },
+                                modifier = Modifier.size(36.dp).clip(CircleShape).background(Color(0xFF22C55E))
+                            ) {
+                                Icon(Icons.Default.Phone, contentDescription = "Call Candidate", tint = Color.White, modifier = Modifier.size(18.dp))
+                            }
+                        }
                     }
                 }
             }
@@ -1708,7 +1698,7 @@ fun CreateJobDialog(
                                 readOnly = true,
                                 label = { Text("Type") },
                                 trailingIcon = { ExposedDropdownMenuDefaults.TrailingIcon(expanded = expandedType) },
-                                modifier = Modifier.fillMaxWidth().menuAnchor(),
+                                modifier = Modifier.fillMaxWidth().menuAnchor(ExposedDropdownMenuAnchorType.PrimaryNotEditable),
                                 shape = RoundedCornerShape(10.dp),
                                 colors = OutlinedTextFieldDefaults.colors(focusedBorderColor = Color(0xFFFF6A00))
                             )
@@ -1727,7 +1717,7 @@ fun CreateJobDialog(
                                 readOnly = true,
                                 label = { Text("Status") },
                                 trailingIcon = { ExposedDropdownMenuDefaults.TrailingIcon(expanded = expandedStatus) },
-                                modifier = Modifier.fillMaxWidth().menuAnchor(),
+                                modifier = Modifier.fillMaxWidth().menuAnchor(ExposedDropdownMenuAnchorType.PrimaryNotEditable),
                                 shape = RoundedCornerShape(10.dp),
                                 colors = OutlinedTextFieldDefaults.colors(focusedBorderColor = Color(0xFFFF6A00))
                             )
@@ -2140,26 +2130,15 @@ fun DocumentsScreen() {
             .addSnapshotListener { snap, err ->
                 if (snap != null) {
                     documentsList.clear()
-                    if (snap.isEmpty) {
-                        val mock = listOf(
-                            mapOf("title" to "Employee Handbook.pdf", "category" to "Corporate Guidelines"),
-                            mapOf("title" to "Offer Letter Template.docx", "category" to "Recruitment Files"),
-                            mapOf("title" to "NDA Agreement.pdf", "category" to "Legal Templates")
-                        )
-                        mock.forEach { doc ->
-                            FirebaseFirestore.getInstance().collection("documents").add(doc)
-                        }
-                    } else {
-                        for (doc in snap.documents) {
-                            documentsList.add(mapOf(
-                                "id" to doc.id,
-                                "title" to (doc.getString("title") ?: ""),
-                                "category" to (doc.getString("category") ?: ""),
-                                "uploadedBy" to (doc.getString("uploadedBy") ?: ""),
-                                "employeeName" to (doc.getString("employeeName") ?: ""),
-                                "fileData" to (doc.getString("fileData") ?: "")
-                            ))
-                        }
+                    for (doc in snap.documents) {
+                        documentsList.add(mapOf(
+                            "id" to doc.id,
+                            "title" to (doc.getString("title") ?: ""),
+                            "category" to (doc.getString("category") ?: ""),
+                            "uploadedBy" to (doc.getString("uploadedBy") ?: ""),
+                            "employeeName" to (doc.getString("employeeName") ?: ""),
+                            "fileData" to (doc.getString("fileData") ?: "")
+                        ))
                     }
                 }
             }
@@ -2199,7 +2178,7 @@ fun DocumentsScreen() {
         }
     ) { paddingValues ->
         Column(modifier = Modifier.fillMaxSize().padding(paddingValues).background(Color(0xFFFAF9F6))) {
-            TabRow(
+            PrimaryTabRow(
                 selectedTabIndex = selectedTab,
                 containerColor = Color.White,
                 contentColor = Color(0xFFFF6A00)
@@ -2493,7 +2472,7 @@ fun DocumentsScreen() {
                     )
                     Spacer(modifier = Modifier.height(12.dp))
                     
-                    TabRow(
+                    PrimaryTabRow(
                         selectedTabIndex = dialogTab,
                         containerColor = Color(0xFFF2F2F7),
                         contentColor = Color(0xFFFF6A00),
@@ -2701,7 +2680,7 @@ fun PerformanceScreen(viewModel: AdminViewModel) {
                 onClick = { showFeedbackDialog = true },
                 containerColor = Color(0xFFFF6A00)
             ) {
-                Icon(Icons.Default.Send, contentDescription = "Send Feedback", tint = Color.White)
+                Icon(Icons.AutoMirrored.Filled.Send, contentDescription = "Send Feedback", tint = Color.White)
             }
         }
     ) { padding ->
@@ -2919,7 +2898,7 @@ fun SendFeedbackDialog(
                         readOnly = true,
                         label = { Text("Select Employee") },
                         trailingIcon = { ExposedDropdownMenuDefaults.TrailingIcon(expanded = expanded) },
-                        modifier = Modifier.fillMaxWidth().menuAnchor(),
+                        modifier = Modifier.fillMaxWidth().menuAnchor(ExposedDropdownMenuAnchorType.PrimaryNotEditable),
                         shape = RoundedCornerShape(10.dp),
                         colors = OutlinedTextFieldDefaults.colors(focusedBorderColor = Color(0xFFFF6A00))
                     )
@@ -2984,11 +2963,31 @@ fun SendFeedbackDialog(
 }
 
 // ── 9. ANNOUNCEMENTS SCREEN ──
+@OptIn(androidx.compose.foundation.layout.ExperimentalLayoutApi::class)
 @Composable
 fun AnnouncementsScreen() {
     val context = LocalContext.current
     var announcementText by remember { mutableStateOf("") }
     val announcementsList = remember { mutableStateListOf<Map<String, Any>>() }
+    val scope = rememberCoroutineScope()
+    var isPublishing by remember { mutableStateOf(false) }
+
+    // Language options — code matches DashboardFragment preferred_lang values
+    val allLanguages = listOf(
+        "all" to "🌐 All Languages",
+        "hi"  to "🇮🇳 Hindi",
+        "en"  to "🇬🇧 English",
+        "ta"  to "Tamil",
+        "te"  to "Telugu",
+        "bn"  to "Bengali",
+        "mr"  to "Marathi",
+        "gu"  to "Gujarati",
+        "kn"  to "Kannada",
+        "ml"  to "Malayalam",
+        "pa"  to "Punjabi"
+    )
+    // Selected language codes — default "all"
+    val selectedLangs = remember { mutableStateListOf("all") }
 
     LaunchedEffect(Unit) {
         FirebaseFirestore.getInstance().collection("announcements")
@@ -2996,22 +2995,13 @@ fun AnnouncementsScreen() {
             .addSnapshotListener { snap, err ->
                 if (snap != null) {
                     announcementsList.clear()
-                    if (snap.isEmpty) {
-                        val mock = listOf(
-                            mapOf("text" to "Adyapan annual sports meet scheduled on June 28th!", "createdAt" to System.currentTimeMillis() - 500000),
-                            mapOf("text" to "Maintenance downtime on Saturday midnight for 2 hours.", "createdAt" to System.currentTimeMillis() - 1000000)
-                        )
-                        mock.forEach { doc ->
-                            FirebaseFirestore.getInstance().collection("announcements").add(doc)
-                        }
-                    } else {
-                        for (doc in snap.documents) {
-                            announcementsList.add(mapOf(
-                                "id" to doc.id,
-                                "text" to (doc.getString("text") ?: ""),
-                                "createdAt" to (doc.getLong("createdAt") ?: 0L)
-                            ))
-                        }
+                    for (doc in snap.documents) {
+                        announcementsList.add(mapOf(
+                            "id"        to doc.id,
+                            "text"      to (doc.getString("text") ?: ""),
+                            "createdAt" to (doc.getLong("createdAt") ?: 0L),
+                            "langs"     to ((doc.get("targetLangs") as? List<*>)?.joinToString(", ") ?: "all")
+                        ))
                     }
                 }
             }
@@ -3022,43 +3012,91 @@ fun AnnouncementsScreen() {
             .fillMaxSize()
             .padding(16.dp)
     ) {
-        Text("Publish Announcement", fontSize = 16.sp, fontWeight = FontWeight.Bold, color = Color(0xFF2C3E50))
+        Text("Create Announcement", fontSize = 16.sp, fontWeight = FontWeight.Bold, color = Color(0xFF2C3E50))
         Spacer(modifier = Modifier.height(10.dp))
         OutlinedTextField(
             value = announcementText,
             onValueChange = { announcementText = it },
-            placeholder = { Text("Write news or circular message...") },
-            modifier = Modifier.fillMaxWidth().height(100.dp)
+            label = { Text("Announcement text...") },
+            modifier = Modifier.fillMaxWidth().height(100.dp),
+            enabled = !isPublishing
         )
-        Spacer(modifier = Modifier.height(12.dp))
-        Button(
-            onClick = {
-                if (announcementText.isNotBlank()) {
-                    val textToSend = announcementText
-                    FirebaseFirestore.getInstance()
-                        .collection("announcements")
-                        .document(UUID.randomUUID().toString())
-                        .set(mapOf("text" to textToSend, "createdAt" to System.currentTimeMillis()))
-                    
-                    FirebaseFirestore.getInstance()
-                        .collection("users")
-                        .get()
-                        .addOnSuccessListener { snap ->
-                            for (doc in snap.documents) {
-                                val token = doc.getString("fcmToken")
-                                if (!token.isNullOrEmpty()) {
-                                    GasNotificationSender.sendNotification(
-                                        context,
-                                        token,
-                                        "New Announcement",
-                                        textToSend
-                                    )
-                                }
+        Spacer(modifier = Modifier.height(10.dp))
+
+        // ── Language selector ─────────────────────────────────────────────────
+        Text(
+            text = "Target Language (which users should see this):",
+            fontSize = 12.sp,
+            fontWeight = FontWeight.Medium,
+            color = Color(0xFF64748B)
+        )
+        Spacer(modifier = Modifier.height(6.dp))
+        androidx.compose.foundation.layout.FlowRow(
+            horizontalArrangement = Arrangement.spacedBy(6.dp),
+            verticalArrangement   = Arrangement.spacedBy(6.dp)
+        ) {
+            allLanguages.forEach { (code, label) ->
+                val isSelected = selectedLangs.contains(code)
+                FilterChip(
+                    selected = isSelected,
+                    enabled = !isPublishing,
+                    onClick = {
+                        if (code == "all") {
+                            // "All" selected → clear rest, only keep "all"
+                            selectedLangs.clear()
+                            selectedLangs.add("all")
+                        } else {
+                            selectedLangs.remove("all") // remove "all" if specific lang chosen
+                            if (isSelected) {
+                                selectedLangs.remove(code)
+                                if (selectedLangs.isEmpty()) selectedLangs.add("all") // fallback
+                            } else {
+                                selectedLangs.add(code)
                             }
                         }
-                    announcementText = ""
+                    },
+                    label = { Text(label, fontSize = 12.sp) },
+                    colors = FilterChipDefaults.filterChipColors(
+                        selectedContainerColor = Color(0xFFFF6A00),
+                        selectedLabelColor     = Color.White
+                    )
+                )
+            }
+        }
+        Spacer(modifier = Modifier.height(12.dp))
+
+        Button(
+            onClick = {
+                if (announcementText.isNotBlank() && !isPublishing) {
+                    isPublishing = true
+                    val textToSend  = announcementText.trim()
+                    val langsToSend = selectedLangs.toList().ifEmpty { listOf("all") }
+
+                    scope.launch(Dispatchers.IO) {
+                        val translations = AnnouncementTranslator.generateTranslations(textToSend)
+
+                        FirebaseFirestore.getInstance()
+                            .collection("announcements")
+                            .document(UUID.randomUUID().toString())
+                            .set(mapOf(
+                                "text"         to textToSend,
+                                "createdAt"    to System.currentTimeMillis(),
+                                "source"       to "admin",
+                                "targetLangs"  to langsToSend,
+                                "translations" to translations
+                            ))
+
+                        withContext(Dispatchers.Main) {
+                            sendAnnouncementFcm(context, textToSend, langsToSend, translations)
+                            announcementText = ""
+                            selectedLangs.clear()
+                            selectedLangs.add("all")
+                            isPublishing = false
+                        }
+                    }
                 }
             },
+            enabled = !isPublishing,
             colors = ButtonDefaults.buttonColors(containerColor = Color(0xFFFF6A00)),
             modifier = Modifier.align(Alignment.End)
         ) {
@@ -3067,18 +3105,65 @@ fun AnnouncementsScreen() {
         Spacer(modifier = Modifier.height(24.dp))
         Text("Recent Announcements", fontSize = 15.sp, fontWeight = FontWeight.Bold, color = Color(0xFF2C3E50))
         Spacer(modifier = Modifier.height(10.dp))
-        LazyColumn(
-            verticalArrangement = Arrangement.spacedBy(10.dp),
-            modifier = Modifier.weight(1f)
-        ) {
-            items(announcementsList) { item ->
-                val msg = item["text"]?.toString() ?: ""
-                Card(
-                    colors = CardDefaults.cardColors(containerColor = Color.White),
-                    shape = RoundedCornerShape(12.dp),
-                    modifier = Modifier.fillMaxWidth().shadow(2.dp, RoundedCornerShape(12.dp))
-                ) {
-                    Text(msg, fontSize = 14.sp, color = Color(0xFF2C3E50), modifier = Modifier.padding(16.dp))
+        if (announcementsList.isEmpty()) {
+            Box(modifier = Modifier.fillMaxWidth().padding(top = 32.dp), contentAlignment = Alignment.Center) {
+                Text("No announcements yet.", fontSize = 14.sp, color = Color(0xFF94A3B8))
+            }
+        } else {
+            LazyColumn(
+                verticalArrangement = Arrangement.spacedBy(10.dp),
+                modifier = Modifier.weight(1f)
+            ) {
+                items(announcementsList, key = { it["id"].toString() }) { item ->
+                    val docId   = item["id"]?.toString() ?: ""
+                    val msg     = item["text"]?.toString() ?: ""
+                    val tsMs    = (item["createdAt"] as? Long) ?: 0L
+                    val langs   = item["langs"]?.toString() ?: "all"
+                    val timeStr = if (tsMs > 0L)
+                        java.text.SimpleDateFormat("dd MMM yyyy • hh:mm a", java.util.Locale.getDefault())
+                            .format(java.util.Date(tsMs))
+                    else ""
+
+                    Card(
+                        colors = CardDefaults.cardColors(containerColor = Color.White),
+                        shape = RoundedCornerShape(12.dp),
+                        modifier = Modifier.fillMaxWidth().shadow(2.dp, RoundedCornerShape(12.dp))
+                    ) {
+                        Row(
+                            modifier = Modifier.padding(16.dp),
+                            verticalAlignment = Alignment.Top
+                        ) {
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text(msg, fontSize = 14.sp, color = Color(0xFF2C3E50))
+                                if (timeStr.isNotBlank()) {
+                                    Spacer(Modifier.height(4.dp))
+                                    Text(timeStr, fontSize = 11.sp, color = Color(0xFF94A3B8))
+                                }
+                                // Show which languages this was sent to
+                                val langDisplay = if (langs == "all") "🌐 All Languages" else "🎯 $langs"
+                                Text(langDisplay, fontSize = 10.sp, color = Color(0xFFFF6A00))
+                            }
+                            // ── Delete button ────────────────────────────────
+                            IconButton(
+                                onClick = {
+                                    if (docId.isNotBlank()) {
+                                        FirebaseFirestore.getInstance()
+                                            .collection("announcements")
+                                            .document(docId)
+                                            .delete()
+                                    }
+                                },
+                                modifier = Modifier.size(32.dp)
+                            ) {
+                                Icon(
+                                    Icons.Default.Close,
+                                    contentDescription = "Delete announcement",
+                                    tint = Color(0xFFEF4444),
+                                    modifier = Modifier.size(18.dp)
+                                )
+                            }
+                        }
+                    }
                 }
             }
         }
@@ -3109,4 +3194,37 @@ fun HRSettingsScreen() {
     }
 }
 
+private fun sendAnnouncementFcm(
+    context: android.content.Context,
+    message: String,
+    selectedLangs: List<String>,
+    translations: Map<String, String>
+) {
+    val title = "📢 New Announcement"
+    val sendAll = selectedLangs.contains("all")
+    FirebaseFirestore.getInstance()
+        .collection("users")
+        .get()
+        .addOnSuccessListener { snap ->
+            for (doc in snap.documents) {
+                val token = doc.getString("fcmToken") ?: continue
+                if (token.isBlank()) continue
 
+                val userLang = doc.getString("preferredLanguage")
+                    ?: doc.getString("language")
+                    ?: "en"
+
+                val shouldSend = sendAll || selectedLangs.any { it.equals(userLang, ignoreCase = true) }
+                if (shouldSend) {
+                    val bodyForUser = translations[userLang] ?: message
+                    // Send 5 notifications repeatedly (1 second gap) so employee definitely notices
+                    kotlinx.coroutines.CoroutineScope(kotlinx.coroutines.Dispatchers.IO).launch {
+                        repeat(5) {
+                            GasNotificationSender.sendNotification(context, token, title, bodyForUser)
+                            kotlinx.coroutines.delay(1000)
+                        }
+                    }
+                }
+            }
+        }
+}

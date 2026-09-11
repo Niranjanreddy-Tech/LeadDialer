@@ -347,7 +347,7 @@ fun CalendarComposeScreen(
                     color = Color(0xFF1C1C1E)
                 )
 
-                Divider(color = Color(0xFFE5E5EA), thickness = 0.5.dp)
+                HorizontalDivider(color = Color(0xFFE5E5EA), thickness = 0.5.dp)
 
                 if (isSelOff) {
                     InfoRow(iconText = "🗓", title = "Weekly Off", subtitle = "Tuesday Off", tintColor = Color(0xFF007AFF))
@@ -511,8 +511,10 @@ fun deduplicateCalendarRecords(records: List<CallRecord>): List<CallRecord> {
     for (record in records.sortedBy { it.calledAt }) {
         val cleanPhone = record.phone.filter { it.isDigit() }.takeLast(10)
         val phoneKey   = if (cleanPhone.isBlank()) record.phone else cleanPhone
-        val timeBucket = (record.calledAt / 300_000L) * 300_000L
-        val key        = "${phoneKey}_$timeBucket"
+        // 2-second bucket: only merges ring-start/call-end duplicates from same single call.
+        // Previously 5-min bucket caused same-number calls within 5 min to merge. Fixed.
+        val twoSecBucket = (record.calledAt / 2_000L) * 2_000L
+        val key          = "${phoneKey}_$twoSecBucket"
 
         val existing = map[key]
         if (existing == null) {

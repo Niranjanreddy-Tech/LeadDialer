@@ -71,12 +71,12 @@ import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.ArrowBack
+import androidx.compose.material.icons.automirrored.filled.Backspace
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.ContentPaste
 import androidx.compose.material.icons.filled.PersonAdd
-import androidx.compose.material.icons.filled.Backspace
 import androidx.compose.material.icons.filled.Call
-import androidx.compose.material.icons.filled.ArrowBack
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
@@ -246,6 +246,7 @@ fun DialerScreen(
     var showHistoryDialogForNumber by remember { mutableStateOf<String?>(null) }
     val focusRequester = remember { FocusRequester() }
     val keyboardController = LocalSoftwareKeyboardController.current
+    @Suppress("DEPRECATION")
     val clipboardManager = LocalClipboardManager.current
 
     fun insertDigit(digit: String) {
@@ -318,7 +319,7 @@ fun DialerScreen(
                         contentAlignment = Alignment.Center
                     ) {
                         Icon(
-                            imageVector = Icons.Default.ArrowBack,
+                            imageVector = Icons.AutoMirrored.Filled.ArrowBack,
                             contentDescription = "Back",
                             tint = Color(0xFF0F172A),
                             modifier = Modifier.size(20.dp)
@@ -367,7 +368,7 @@ fun DialerScreen(
                     Spacer(modifier = Modifier.size(48.dp))
                 }
 
-                // Center Number text
+                // Center Number — editable field so user can tap anywhere to place cursor
                 Box(
                     modifier = Modifier.weight(1f),
                     contentAlignment = Alignment.Center
@@ -381,15 +382,48 @@ fun DialerScreen(
                     }
                     val letterSpacing = if (textLen > 10) 0.5.sp else 1.5.sp
 
-                    Text(
-                        text = if (numberText.text.isEmpty()) "Enter number" else formatNumber(numberText.text),
-                        fontSize = fontSize,
-                        fontFamily = NunitoFamily,
-                        fontWeight = FontWeight.Light,
-                        letterSpacing = letterSpacing,
-                        color = if (numberText.text.isEmpty()) Color(0xFF94A3B8) else Color(0xFF0F172A),
-                        textAlign = TextAlign.Center,
-                        maxLines = 1
+                    if (numberText.text.isEmpty()) {
+                        // Placeholder text when empty
+                        Text(
+                            text = "Enter number",
+                            fontSize = 18.sp,
+                            fontFamily = NunitoFamily,
+                            fontWeight = FontWeight.Light,
+                            color = Color(0xFF94A3B8),
+                            textAlign = TextAlign.Center
+                        )
+                    }
+
+                    // BasicTextField allows tap-to-position cursor anywhere in the number
+                    // Soft keyboard is hidden — only dialpad buttons insert/delete digits
+                    BasicTextField(
+                        value = numberText,
+                        onValueChange = { newVal ->
+                            // Only allow valid phone characters; block keyboard text input
+                            val filtered = newVal.text.filter { it.isDigit() || it == '*' || it == '#' || it == '+' }
+                            numberText = if (filtered == newVal.text) newVal
+                            else TextFieldValue(filtered, TextRange(minOf(newVal.selection.start, filtered.length)))
+                        },
+                        textStyle = TextStyle(
+                            fontSize = fontSize,
+                            fontFamily = NunitoFamily,
+                            fontWeight = FontWeight.Light,
+                            letterSpacing = letterSpacing,
+                            color = Color(0xFF0F172A),
+                            textAlign = TextAlign.Center
+                        ),
+                        cursorBrush = SolidColor(Color(0xFFFF7A00)),
+                        singleLine = true,
+                        keyboardOptions = KeyboardOptions(
+                            keyboardType = KeyboardType.Phone,
+                            imeAction = ImeAction.Done
+                        ),
+                        keyboardActions = KeyboardActions(
+                            onDone = { keyboardController?.hide() }
+                        ),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .focusRequester(focusRequester)
                     )
                 }
 
@@ -566,7 +600,7 @@ fun DialerScreen(
                         contentAlignment = Alignment.Center
                     ) {
                         Icon(
-                            imageVector = Icons.Default.Backspace,
+                            imageVector = Icons.AutoMirrored.Filled.Backspace,
                             contentDescription = "Delete",
                             tint = Color(0xFFEF4444),
                             modifier = Modifier.size(22.dp)

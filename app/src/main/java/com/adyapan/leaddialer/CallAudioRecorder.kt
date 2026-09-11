@@ -17,6 +17,25 @@ object CallAudioRecorder {
     private var currentOutputFile: File? = null
     private var isRecording = false
 
+    private fun getRecordingsDirectory(context: Context): File {
+        // Priority 1: Android/media/com.adyapan.leaddialer/call_recordings (Visible in File Manager like WhatsApp & Telegram)
+        try {
+            @Suppress("DEPRECATION")
+            val mediaDirs = context.externalMediaDirs
+            if (mediaDirs.isNotEmpty() && mediaDirs[0] != null) {
+                val mediaDir = File(mediaDirs[0], "call_recordings")
+                if (mediaDir.exists() || mediaDir.mkdirs()) {
+                    return mediaDir
+                }
+            }
+        } catch (e: Exception) {
+            Log.w(TAG, "Could not create external media directory: ${e.message}")
+        }
+
+        // Priority 2: Fallback to internal cache if external media is unavailable
+        return File(context.cacheDir, "call_recordings").apply { if (!exists()) mkdirs() }
+    }
+
     fun startRecording(context: Context, phone: String): File? {
         if (isRecording) {
             Log.w(TAG, "Already recording. Stopping previous session.")
@@ -24,16 +43,28 @@ object CallAudioRecorder {
         }
 
         return try {
-            val cacheDir = File(context.cacheDir, "call_recordings").apply { if (!exists()) mkdirs() }
+            val recordDir = getRecordingsDirectory(context)
             val cleanPhone = phone.filter { it.isDigit() }.takeLast(10)
             val fileName = "call_${cleanPhone}_${System.currentTimeMillis()}.m4a"
-            val outputFile = File(cacheDir, fileName)
+            val outputFile = File(recordDir, fileName)
             currentOutputFile = outputFile
 
+            // Set audio manager to MODE_IN_CALL for in-ear receiver audio stream capturing
+            try {
+                val am = context.getSystemService(Context.AUDIO_SERVICE) as? android.media.AudioManager
+                am?.mode = android.media.AudioManager.MODE_IN_CALL
+            } catch (ae: Exception) {
+                Log.w(TAG, "Failed to set AudioManager mode: ${ae.message}")
+            }
+
+            @Suppress("DEPRECATION")
             val sources = listOf(
-                MediaRecorder.AudioSource.MIC,
-                MediaRecorder.AudioSource.VOICE_COMMUNICATION,
-                MediaRecorder.AudioSource.VOICE_RECOGNITION
+                MediaRecorder.AudioSource.VOICE_CALL,          // Source 4: Direct Telephony In-Ear Line
+                MediaRecorder.AudioSource.VOICE_COMMUNICATION, // Source 7: Telephony audio stream
+                MediaRecorder.AudioSource.VOICE_DOWNLINK,      // Source 3: Incoming caller audio
+                MediaRecorder.AudioSource.VOICE_UPLINK,        // Source 2: Outgoing agent audio
+                MediaRecorder.AudioSource.VOICE_RECOGNITION,   // Source 6: Raw audio stream
+                MediaRecorder.AudioSource.MIC                  // Source 1: Standard Microphone
             )
 
             var started = false
@@ -89,9 +120,15 @@ object CallAudioRecorder {
         return file
     }
 
-    fun cleanup() {
+    fun cleanup(context: Context? = null) {
         try {
             mediaRecorder?.release()
+        } catch (e: Exception) {}
+        try {
+            context?.let {
+                val am = it.getSystemService(Context.AUDIO_SERVICE) as? android.media.AudioManager
+                am?.mode = android.media.AudioManager.MODE_NORMAL
+            }
         } catch (e: Exception) {}
         mediaRecorder = null
         isRecording = false
@@ -99,11 +136,18 @@ object CallAudioRecorder {
 
     fun getLatestRecording(context: Context, phone: String): File? {
         val cleanPhone = phone.filter { it.isDigit() }.takeLast(10)
-        val cacheDir = File(context.cacheDir, "call_recordings")
-        if (!cacheDir.exists()) return null
+        val dirsToCheck = listOf(
+            getRecordingsDirectory(context),
+            File(context.cacheDir, "call_recordings")
+        )
 
-        return cacheDir.listFiles()
-            ?.filter { it.name.contains(cleanPhone) && it.extension == "m4a" }
-            ?.maxByOrNull { it.lastModified() }
+        for (dir in dirsToCheck) {
+            if (!dir.exists()) continue
+            val match = dir.listFiles()
+                ?.filter { it.name.contains(cleanPhone) && it.extension == "m4a" }
+                ?.maxByOrNull { it.lastModified() }
+            if (match != null) return match
+        }
+        return null
     }
 }

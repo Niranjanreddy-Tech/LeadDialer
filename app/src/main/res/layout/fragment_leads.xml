@@ -75,8 +75,8 @@
                     android:gravity="center"
                     android:textSize="13sp"
                     android:textStyle="bold"
-                    android:textColor="#FFFFFF"
-                    android:background="@drawable/bg_tab_active_purple"
+                    android:textColor="#1C1C1E"
+                    android:background="@drawable/bg_filter_chip_selected"
                     android:paddingStart="16dp"
                     android:paddingEnd="16dp"
                     android:layout_marginEnd="8dp"/>
@@ -89,8 +89,8 @@
                     android:text="⏳ Pending"
                     android:gravity="center"
                     android:textSize="13sp"
-                    android:textColor="#1C1C1E"
-                    android:background="@drawable/bg_tab_inactive_white"
+                    android:textColor="#6C6C70"
+                    android:background="@drawable/bg_filter_chip_unselected"
                     android:paddingStart="16dp"
                     android:paddingEnd="16dp"
                     android:layout_marginEnd="8dp"/>
@@ -103,8 +103,8 @@
                     android:text="📞 Connected"
                     android:gravity="center"
                     android:textSize="13sp"
-                    android:textColor="#1C1C1E"
-                    android:background="@drawable/bg_tab_inactive_white"
+                    android:textColor="#6C6C70"
+                    android:background="@drawable/bg_filter_chip_unselected"
                     android:paddingStart="16dp"
                     android:paddingEnd="16dp"
                     android:layout_marginEnd="8dp"/>
@@ -117,10 +117,11 @@
                     android:text="📵 Busy"
                     android:gravity="center"
                     android:textSize="13sp"
-                    android:textColor="#1C1C1E"
-                    android:background="@drawable/bg_tab_inactive_white"
+                    android:textColor="#6C6C70"
+                    android:background="@drawable/bg_filter_chip_unselected"
                     android:paddingStart="16dp"
-                    android:paddingEnd="16dp"/>
+                    android:paddingEnd="16dp"
+                    android:layout_marginEnd="8dp"/>
 
             </LinearLayout>
         </HorizontalScrollView>

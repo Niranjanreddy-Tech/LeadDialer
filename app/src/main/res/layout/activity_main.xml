@@ -7,7 +7,7 @@
     android:layout_width="match_parent"
     android:layout_height="match_parent"
     android:fitsSystemWindows="true"
-    app:statusBarBackground="#FFFFFF"
+    app:statusBarBackground="@android:color/white"
     android:background="@drawable/bg_milky_white">
 
     <RelativeLayout
@@ -32,6 +32,35 @@
                 android:gravity="center_vertical"
                 android:layout_gravity="end"
                 android:paddingEnd="8dp">
+
+                <!-- Notification Bell with badge dot -->
+                <FrameLayout
+                    android:layout_width="40dp"
+                    android:layout_height="40dp"
+                    android:layout_marginEnd="6dp">
+
+                    <ImageButton
+                        android:id="@+id/btnNotifications"
+                        android:layout_width="40dp"
+                        android:layout_height="40dp"
+                        android:background="@drawable/bg_neu_surface"
+                        android:src="@drawable/baseline_doorbell_24"
+                        android:padding="9dp"
+                        android:contentDescription="Notifications"
+                        app:tint="#FF6A00"/>
+
+                    <!-- Red badge dot — shown when new notifications arrive -->
+                    <View
+                        android:id="@+id/notificationBadge"
+                        android:layout_width="9dp"
+                        android:layout_height="9dp"
+                        android:layout_gravity="top|end"
+                        android:layout_marginTop="4dp"
+                        android:layout_marginEnd="4dp"
+                        android:background="@drawable/bg_icon_circle_red"
+                        android:visibility="gone"/>
+
+                </FrameLayout>
 
                 <ImageButton
                     android:id="@+id/btnProfile"
@@ -97,6 +126,7 @@
                 app:tint="#FFFFFF"
                 app:fabSize="normal"
                 app:elevation="8dp"
+                app:shapeAppearanceOverlay="@style/CircleImageViewShape"
                 android:clickable="false"
                 android:focusable="false"
                 app:maxImageSize="28dp" />
@@ -113,65 +143,96 @@
 
     </RelativeLayout>
 
+    <!-- ═══ Employee Sidebar Drawer ═══ -->
     <LinearLayout
-        android:layout_width="290dp"
+        android:layout_width="300dp"
         android:layout_height="match_parent"
         android:layout_gravity="start"
-        android:layout_marginTop="12dp"
-        android:layout_marginBottom="12dp"
-        android:layout_marginStart="10dp"
-        android:background="@drawable/bg_drawer_orange_premium"
-        android:elevation="24dp"
+        android:background="#FFFFFF"
+        android:elevation="16dp"
         android:orientation="vertical">
 
+        <!-- Navigation View (header + menu items) -->
         <com.google.android.material.navigation.NavigationView
             android:id="@+id/navView"
             android:layout_width="match_parent"
             android:layout_height="0dp"
             android:layout_weight="1"
-            android:background="@android:color/transparent"
+            android:background="#FFFFFF"
+            android:theme="@style/NavViewWhiteTheme"
             app:headerLayout="@layout/nav_header"
             app:menu="@menu/drawer_menu"
-            app:itemTextColor="#333333"
+            app:itemTextColor="#1E293B"
+            app:itemTextAppearance="@style/NavItemTextStyle"
             app:itemIconTint="#FF6A00"
-            app:itemRippleColor="#1A000000"
+            app:itemIconSize="22dp"
+            app:itemRippleColor="#10000000"
             app:itemBackground="@drawable/nav_item_bg_light"
+            app:itemHorizontalPadding="12dp"
             />
 
+        <!-- Footer: version + privacy + copyright -->
         <LinearLayout
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
             android:orientation="vertical"
+            android:background="#FFFFFF"
             android:paddingBottom="16dp"
-            android:paddingTop="8dp"
-            android:paddingStart="16dp"
-            android:paddingEnd="16dp"
-            android:gravity="center_horizontal">
+            android:paddingTop="6dp"
+            android:paddingStart="20dp"
+            android:paddingEnd="20dp">
 
-            <TextView
-                android:id="@+id/tvDrawerPrivacyPolicy"
-                android:layout_width="wrap_content"
+            <!-- Divider -->
+            <View
+                android:layout_width="match_parent"
+                android:layout_height="1dp"
+                android:background="#F1F5F9"
+                android:layout_marginBottom="12dp"/>
+
+            <LinearLayout
+                android:layout_width="match_parent"
                 android:layout_height="wrap_content"
-                android:text="Privacy Policy"
-                android:textColor="#FF6A00"
-                android:textSize="12sp"
-                android:fontFamily="@font/poppins"
-                android:clickable="true"
-                android:focusable="true"
-                android:padding="8dp"
-                android:background="?attr/selectableItemBackground"/>
+                android:orientation="horizontal"
+                android:gravity="center_vertical">
+
+                <TextView
+                    android:id="@+id/tvDrawerPrivacyPolicy"
+                    android:layout_width="wrap_content"
+                    android:layout_height="wrap_content"
+                    android:text="🔒 Privacy Policy"
+                    android:textColor="#FF6A00"
+                    android:textSize="12sp"
+                    android:fontFamily="@font/poppins_semibold"
+                    android:clickable="true"
+                    android:focusable="true"
+                    android:paddingTop="2dp"
+                    android:paddingBottom="2dp"
+                    android:background="?attr/selectableItemBackground"/>
+
+                <View
+                    android:layout_width="0dp"
+                    android:layout_height="1dp"
+                    android:layout_weight="1"/>
+
+                <TextView
+                    android:layout_width="wrap_content"
+                    android:layout_height="wrap_content"
+                    android:text="v1.2.0"
+                    android:textColor="#94A3B8"
+                    android:textSize="11sp"
+                    android:fontFamily="@font/poppins_semibold"/>
+            </LinearLayout>
 
             <TextView
                 android:id="@+id/tvDrawerCopyright"
                 android:layout_width="wrap_content"
                 android:layout_height="wrap_content"
-                android:layout_marginTop="2dp"
-                android:text="© 2026 Adyapan School. All Rights Reserved."
-                android:textColor="#888888"
-                android:textSize="10sp"
-                android:fontFamily="@font/poppins"
-                android:alpha="0.7"
-                android:gravity="center"/>
+                android:layout_marginTop="6dp"
+                android:text="© 2026 SR'S ADYAPAN PRIVATE LIMITED"
+                android:textColor="#94A3B8"
+                android:textSize="9sp"
+                android:fontFamily="@font/poppins"/>
         </LinearLayout>
     </LinearLayout>
 </androidx.drawerlayout.widget.DrawerLayout>
+
