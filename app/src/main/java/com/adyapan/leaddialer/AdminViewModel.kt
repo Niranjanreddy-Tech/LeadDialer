@@ -178,10 +178,10 @@ class AdminViewModel : ViewModel() {
 
         viewModelScope.launch(Dispatchers.IO) {
             try {
-                // Sync users from Supabase live to Firestore before loading
+                // COST FIX: Only sync users (needed for admin panel employee list).
+                // Document sync removed — not needed here and was causing extra reads.
                 try {
                     SupabaseSync.syncSupabaseUsersToFirestore(db)
-                    SupabaseSync.syncSupabaseDocumentsToFirestore(db)
                 } catch (e: Exception) {
                     android.util.Log.e("AdminViewModel", "Supabase sync failed: ${e.message}")
                 }

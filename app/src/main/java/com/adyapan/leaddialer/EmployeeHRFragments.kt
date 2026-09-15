@@ -61,13 +61,8 @@ class EmployeeDocumentsFragment : Fragment() {
     override fun onCreateView(
         inflater: LayoutInflater, container: ViewGroup?, savedInstanceState: Bundle?
     ): View {
-        lifecycleScope.launch(Dispatchers.IO) {
-            try {
-                SupabaseSync.syncSupabaseDocumentsToFirestore(FirebaseFirestore.getInstance())
-            } catch (e: Exception) {
-                android.util.Log.e("EmployeeDocumentsFragment", "Supabase doc sync failed: ${e.message}")
-            }
-        }
+        // COST FIX: Supabase doc sync removed from here.
+        // It now only runs for admin users, max once per 6h, via MainActivity throttle.
 
         return ComposeView(requireContext()).apply {
             setContent {

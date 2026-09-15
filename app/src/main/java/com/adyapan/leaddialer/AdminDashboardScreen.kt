@@ -1127,34 +1127,10 @@ fun BroadcastDialog(
  * selectedLangs contains "all" → sabko, otherwise sirf matching language wale users.
  */
 private fun sendAnnouncementFcm(context: android.content.Context, message: String, selectedLangs: Set<String>) {
-    val title = "📢 New Announcement"
-    val sendAll = selectedLangs.contains("all")
-    FirebaseFirestore.getInstance()
-        .collection("users")
-        .get()
-        .addOnSuccessListener { snap ->
-            for (doc in snap.documents) {
-                val token = doc.getString("fcmToken") ?: continue
-                if (token.isBlank()) continue
-
-                val userLang = doc.getString("preferredLanguage")
-                    ?: doc.getString("language")
-                    ?: "en"
-
-                val shouldSend = sendAll || selectedLangs.any { it.equals(userLang, ignoreCase = true) }
-                if (shouldSend) {
-                    kotlinx.coroutines.CoroutineScope(kotlinx.coroutines.Dispatchers.IO).launch {
-                        repeat(5) {
-                            GasNotificationSender.sendNotification(context, token, title, message)
-                            kotlinx.coroutines.delay(1000)
-                        }
-                    }
-                }
-            }
-        }
-        .addOnFailureListener { e ->
-            android.util.Log.e("BroadcastDialog", "FCM send failed: ${e.message}")
-        }
+    // COST FIX: Removed full users.get() + GAS calls.
+    // Cloud Function 'sendAnnouncementNotification' fires automatically on Firestore
+    // announcements collection create — handles FCM for all platforms (Android + iOS).
+    android.util.Log.d("sendAnnouncementFcm", "Skipped — Cloud Function handles this.")
 }
 
 

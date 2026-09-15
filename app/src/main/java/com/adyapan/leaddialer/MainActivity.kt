@@ -234,11 +234,23 @@ class MainActivity : AppCompatActivity(),
             android.util.Log.d("MainActivity", "Post-login sync triggered")
         }
 
-        lifecycleScope.launch(Dispatchers.IO) {
-            try {
-                SupabaseSync.syncSupabaseDocumentsToFirestore(com.google.firebase.firestore.FirebaseFirestore.getInstance())
-            } catch (e: Exception) {
-                android.util.Log.e("MainActivity", "Failed to sync Supabase documents: ${e.message}")
+        // COST FIX: Supabase doc sync — admin only, max once per 6 hours (SharedPrefs throttle)
+        // Previously ran for ALL 150 employees on every app open → huge Firestore reads.
+        val isAdmin = FirestoreSource.isAdmin
+        if (isAdmin) {
+            val syncPrefs = getSharedPreferences("cost_prefs", Context.MODE_PRIVATE)
+            val lastSyncMs = syncPrefs.getLong("last_supabase_doc_sync_ms", 0L)
+            val nowMs = System.currentTimeMillis()
+            val sixHoursMs = 6 * 60 * 60 * 1000L
+            if (nowMs - lastSyncMs > sixHoursMs) {
+                syncPrefs.edit().putLong("last_supabase_doc_sync_ms", nowMs).apply()
+                lifecycleScope.launch(Dispatchers.IO) {
+                    try {
+                        SupabaseSync.syncSupabaseDocumentsToFirestore(com.google.firebase.firestore.FirebaseFirestore.getInstance())
+                    } catch (e: Exception) {
+                        android.util.Log.e("MainActivity", "Failed to sync Supabase documents: ${e.message}")
+                    }
+                }
             }
         }
 
