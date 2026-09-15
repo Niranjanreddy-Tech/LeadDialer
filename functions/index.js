@@ -470,16 +470,9 @@ exports.sendAnnouncementNotification = onDocumentCreated(
             const rawTitle = (data.title || "").trim();
             const title    = rawTitle ? `📢 ${rawTitle}` : "📢 Announcement";
 
-            // 1. Multicast to all employee device tokens directly
-            const allTokens = await getAllEmployeeTokens();
-            await sendCrossPlatformMulticast(allTokens, title, text, {
-                type: "announcement",
-                announcementId: announcementId,
-                title: title,
-                text: text,
-            });
-
-            // 2. Also send to topic all_employees
+            // COST FIX: Use topic-only (zero Firestore reads) instead of
+            // getAllEmployeeTokens() which read the entire users collection.
+            // All devices subscribe to 'all_employees' topic on login.
             await sendCrossPlatformTopic("all_employees", title, text, {
                 type: "announcement",
                 announcementId: announcementId,
@@ -562,15 +555,8 @@ exports.sendNotificationOnThoughtOfTheDay = onDocumentWritten(
             const title = "💡 Thought of the Day";
             const body  = `"${newText}" — ${author}`;
 
-            // 1. Multicast to all employee device tokens directly
-            const allTokens = await getAllEmployeeTokens();
-            await sendCrossPlatformMulticast(allTokens, title, body, {
-                type: "THOUGHT_OF_THE_DAY",
-                text: newText,
-                author: author,
-            });
-
-            // 2. Also send to topic all_employees
+            // COST FIX: Use topic-only (zero Firestore reads) instead of
+            // getAllEmployeeTokens() which read the entire users collection.
             await sendCrossPlatformTopic("all_employees", title, body, {
                 type: "THOUGHT_OF_THE_DAY",
                 text: newText,
