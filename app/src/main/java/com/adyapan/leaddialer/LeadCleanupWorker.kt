@@ -46,8 +46,11 @@ class LeadCleanupWorker(
                 val rtdbSnap = rtdbRef.get().await()
                 for (child in rtdbSnap.children) {
                     val updatedAt = child.child("updatedAt").getValue(Long::class.java) ?: 0L
+                    val calledAt  = child.child("calledAt").getValue(Long::class.java) ?: 0L
+                    val createdAt = child.child("createdAt").getValue(Long::class.java) ?: 0L
+                    val timestamp = maxOf(updatedAt, calledAt, createdAt)
                     val salesDone = child.child("salesDone").getValue(Boolean::class.java) ?: false
-                    if (!salesDone && updatedAt > 0L && updatedAt < cutoffMs) {
+                    if (!salesDone && timestamp > 0L && timestamp < cutoffMs) {
                         child.ref.removeValue().await()
                         deletedRtdb++
                     }

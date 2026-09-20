@@ -322,18 +322,18 @@ exports.sendNotificationOnLeaveStatusUpdate = onDocumentUpdated(
 );
 
 // ─────────────────────────────────────────────────────────────────────────────
-// 4. COST SAVER: Archive leads older than 7 days from RTDB → Firestore
+// 4. CLEANUP: Directly delete non-sales leads older than 7 days from RTDB
 //    Runs every Sunday at 00:00 IST (18:30 UTC)
+//    COST OPTIMIZED: Zero Firestore writes, zero duplicate RTDB downloads.
 // ─────────────────────────────────────────────────────────────────────────────
 exports.archiveOldLeads = onSchedule(
     { schedule: "30 18 * * 0", timeZone: "Asia/Kolkata" },
     async (_event) => {
         const db        = getDatabase();
-        const firestore = getFirestore();
         const ONE_WEEK  = 7 * 24 * 60 * 60 * 1000;
         const cutoff    = Date.now() - ONE_WEEK;
 
-        console.log("archiveOldLeads: starting. Cutoff =", new Date(cutoff).toISOString());
+        console.log("archiveOldLeads: starting cleanup. Cutoff =", new Date(cutoff).toISOString());
 
         const snapshot = await db.ref("rtdb_leads").once("value");
         if (!snapshot.exists()) {
@@ -341,111 +341,75 @@ exports.archiveOldLeads = onSchedule(
             return;
         }
 
-        const toArchive   = [];
-        const rtdbDeletes = {};
+        const rtdbUpdates    = {};
+        const counterUpdates = {};
+        let totalDeleted     = 0;
 
         snapshot.forEach((userNode) => {
             const uid = userNode.key;
+            let total = 0, connected = 0, interested = 0, pending = 0, salesDone = 0;
+
             userNode.forEach((leadNode) => {
-                const leadId   = leadNode.key;
-                const lead     = leadNode.val();
-                const calledAt = (lead && lead.calledAt) ? Number(lead.calledAt) : 0;
-                if (calledAt > 0 && calledAt < cutoff) {
-                    toArchive.push({ uid, leadId, lead: Object.assign({}, lead, { userId: uid }) });
-                    rtdbDeletes["rtdb_leads/" + uid + "/" + leadId] = null;
-                }
-            });
-        });
+                const leadId = leadNode.key;
+                const lead   = leadNode.val() || {};
 
-        if (toArchive.length === 0) {
-            console.log("archiveOldLeads: no leads older than 7 days. Done.");
-            return;
-        }
+                const isSales = lead.salesDone === true ||
+                    lead.status === "Sale Done" ||
+                    lead.status === "Sales Done";
 
-        console.log("archiveOldLeads: archiving " + toArchive.length + " leads...");
+                // Check calledAt, updatedAt, or createdAt
+                const timestamp = Number(lead.calledAt || lead.updatedAt || lead.createdAt || 0);
 
-        const archivedAt = Date.now();
-        const BATCH_SIZE = 400;
-
-        for (let i = 0; i < toArchive.length; i += BATCH_SIZE) {
-            const chunk = toArchive.slice(i, i + BATCH_SIZE);
-            const batch = firestore.batch();
-            chunk.forEach((item) => {
-                const ref = firestore.collection("archived_leads").doc(item.leadId);
-                batch.set(ref, Object.assign({}, item.lead, { archivedAt }));
-            });
-            await batch.commit();
-            console.log("archiveOldLeads: batch " + Math.ceil((i + 1) / BATCH_SIZE) + " committed.");
-        }
-
-        if (Object.keys(rtdbDeletes).length > 0) {
-            await db.ref().update(rtdbDeletes);
-            console.log("archiveOldLeads: removed " + Object.keys(rtdbDeletes).length + " leads from RTDB.");
-        }
-
-        const affectedUids   = [...new Set(toArchive.map((x) => x.uid))];
-        const counterUpdates = {};
-
-        for (const uid of affectedUids) {
-            const remainingSnap = await db.ref("rtdb_leads").child(uid).once("value");
-            let total = 0, connected = 0, interested = 0, pending = 0;
-
-            if (remainingSnap.exists()) {
-                remainingSnap.forEach((leadNode) => {
-                    const m      = leadNode.val();
-                    const status = (m && m.status) ? m.status : "";
-                    const called = (m && m.calledAt) ? Number(m.calledAt) : 0;
-                    const isCalled = called > 0 || (status && status !== "Pending");
+                // If non-sales lead is older than 7 days, mark for direct deletion
+                if (!isSales && timestamp > 0 && timestamp < cutoff) {
+                    rtdbUpdates[`rtdb_leads/${uid}/${leadId}`] = null;
+                    totalDeleted++;
+                } else {
                     total++;
+                    const status = (lead.status || "").trim();
+                    const called = Number(lead.calledAt || 0);
+                    const isCalled = called > 0 || (status && status !== "Pending");
                     if (isCalled) {
                         if (status === "Interested" || status === "Connected") connected++;
                         if (status === "Interested") interested++;
                     } else {
                         pending++;
                     }
-                });
-            }
+                    if (isSales) salesDone++;
+                }
+            });
 
-            counterUpdates["rtdb_counters/" + uid + "/total"]      = total;
-            counterUpdates["rtdb_counters/" + uid + "/connected"]  = connected;
-            counterUpdates["rtdb_counters/" + uid + "/interested"] = interested;
-            counterUpdates["rtdb_counters/" + uid + "/pending"]    = pending;
+            counterUpdates[`rtdb_counters/${uid}/total`]      = total;
+            counterUpdates[`rtdb_counters/${uid}/connected`]  = connected;
+            counterUpdates[`rtdb_counters/${uid}/interested`] = interested;
+            counterUpdates[`rtdb_counters/${uid}/pending`]    = pending;
+            counterUpdates[`rtdb_counters/${uid}/salesDone`]  = salesDone;
+        });
+
+        if (totalDeleted === 0) {
+            console.log("archiveOldLeads: no leads older than 7 days found. Done.");
+            return;
         }
 
+        console.log(`archiveOldLeads: deleting ${totalDeleted} leads directly from RTDB...`);
+
+        // Delete from RTDB in chunks of 400 (bypasses Firestore completely — saves writes and reads)
+        const allKeys = Object.keys(rtdbUpdates);
+        const CHUNK_SIZE = 400;
+        for (let i = 0; i < allKeys.length; i += CHUNK_SIZE) {
+            const chunkKeys = allKeys.slice(i, i + CHUNK_SIZE);
+            const chunkUpdates = {};
+            chunkKeys.forEach((k) => { chunkUpdates[k] = null; });
+            await db.ref().update(chunkUpdates);
+        }
+
+        // Update counters in one single network call (NO re-downloading from RTDB!)
         if (Object.keys(counterUpdates).length > 0) {
             await db.ref().update(counterUpdates);
-            console.log("archiveOldLeads: counters refreshed for " + affectedUids.length + " employees.");
+            console.log("archiveOldLeads: counters refreshed in-memory.");
         }
 
-        // Cleanup: Delete from Firestore archived_leads older than 30 days
-        try {
-            const THIRTY_DAYS     = 30 * 24 * 60 * 60 * 1000;
-            const firestoreCutoff = Date.now() - THIRTY_DAYS;
-            let snap = await firestore
-                .collection("archived_leads")
-                .where("archivedAt", "<", firestoreCutoff)
-                .limit(400)
-                .get();
-
-            let totalDeleted = 0;
-            while (!snap.empty) {
-                const batch = firestore.batch();
-                snap.docs.forEach((doc) => batch.delete(doc.ref));
-                await batch.commit();
-                totalDeleted += snap.size;
-                if (snap.size < 400) break;
-                snap = await firestore
-                    .collection("archived_leads")
-                    .where("archivedAt", "<", firestoreCutoff)
-                    .limit(400)
-                    .get();
-            }
-            console.log("archiveOldLeads: Firestore cleanup done. Deleted " + totalDeleted + " old leads.");
-        } catch (e) {
-            console.error("archiveOldLeads: Firestore cleanup error:", e.message);
-        }
-
-        console.log("archiveOldLeads: DONE. Archived=" + toArchive.length + " | Employees=" + affectedUids.length);
+        console.log(`archiveOldLeads: DONE. Deleted ${totalDeleted} leads directly. Zero Firestore costs.`);
     }
 );
 
