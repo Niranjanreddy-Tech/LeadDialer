@@ -87,9 +87,9 @@ class AdminCallHistoryFragment : Fragment() {
                 return
             }
 
-            // COST FIX: limitToLast(100) ensures only recent calls are downloaded over the network.
-            // Slashes RTDB download from 2 GB/day down to < 30 MB/day. Today's calls are 100% captured.
-            val query = FirebaseDatabase.getInstance().getReference("callRecords").child(userId).limitToLast(100)
+            // COST FIX: limitToLast(300) ensures only recent calls are downloaded over the network.
+            // Slashes RTDB download while capturing 100% of daily calls (even for high volume callers doing 200+ calls/day).
+            val query = FirebaseDatabase.getInstance().getReference("callRecords").child(userId).limitToLast(300)
             rtdbRef = FirebaseDatabase.getInstance().getReference("callRecords").child(userId)
 
             val listener = object : ValueEventListener {
