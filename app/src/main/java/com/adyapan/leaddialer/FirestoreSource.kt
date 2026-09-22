@@ -745,6 +745,42 @@ object FirestoreSource {
         return list
     }
 
+    /**
+     * Auto-deletes call records older than 7 days from Firebase RTDB `callRecords/{uid}`.
+     * Throttled to run at most once every 24 hours to save bandwidth and keep database clean.
+     */
+    suspend fun cleanOldCallRecordsFromRtdb(context: Context) {
+        val uid = currentUid() ?: return
+        try {
+            val prefs = context.getSharedPreferences("AppStartupPrefs", Context.MODE_PRIVATE)
+            val lastCleanup = prefs.getLong("last_rtdb_call_cleanup_ms", 0L)
+            val now = System.currentTimeMillis()
+            if (now - lastCleanup < 24 * 60 * 60 * 1000L) {
+                return // Only once per 24 hours
+            }
+
+            val cutoff7Days = now - 7L * 24 * 60 * 60 * 1000
+            val userCallsRef = rtdbCalls.child(uid)
+            val snap = userCallsRef.get().await()
+            if (snap.exists()) {
+                val updates = hashMapOf<String, Any?>()
+                for (child in snap.children) {
+                    val calledAt = (child.child("calledAt").value as? Number)?.toLong() ?: 0L
+                    if (calledAt > 0 && calledAt < cutoff7Days) {
+                        updates[child.key ?: continue] = null
+                    }
+                }
+                if (updates.isNotEmpty()) {
+                    userCallsRef.updateChildren(updates).await()
+                    Log.d(TAG, "cleanOldCallRecordsFromRtdb: deleted ${updates.size} records older than 7 days from RTDB ✅")
+                }
+            }
+            prefs.edit().putLong("last_rtdb_call_cleanup_ms", now).apply()
+        } catch (e: Exception) {
+            Log.e(TAG, "cleanOldCallRecordsFromRtdb error: ${e.message}")
+        }
+    }
+
     private fun parseRtdbCall(map: Map<*, *>?): CallRecord? {
         if (map == null) return null
         return runCatching {

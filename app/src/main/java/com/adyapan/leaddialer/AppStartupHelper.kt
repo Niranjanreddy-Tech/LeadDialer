@@ -226,6 +226,20 @@ object AppStartupHelper {
         }
     }
 
+    /**
+     * Auto-deletes call records older than 7 days from Firebase RTDB.
+     * Keeps server database clean, light, and slashes monthly bandwidth cost.
+     */
+    fun cleanOldCallRecordsFromRtdb(context: Context) {
+        CoroutineScope(Dispatchers.IO).launch {
+            try {
+                FirestoreSource.cleanOldCallRecordsFromRtdb(context)
+            } catch (e: Exception) {
+                Log.e(TAG, "cleanOldCallRecordsFromRtdb error: ${e.message}")
+            }
+        }
+    }
+
     // ── 4. Call Records Sync Safety Net — Guarantees zero missed calls from offline ──
 
     /**

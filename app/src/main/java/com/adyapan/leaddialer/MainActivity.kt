@@ -571,6 +571,7 @@ class MainActivity : AppCompatActivity(),
 
         // ── Old Leads Cleanup — delete called leads >7 days from phone storage ──
         AppStartupHelper.cleanOldLeadsFromRoom(this)
+        AppStartupHelper.cleanOldCallRecordsFromRtdb(this)
 
         // ── Offline Call Records Sync — Push any unsynced today calls to Firebase ──
         AppStartupHelper.syncPendingCallsToFirebase(this)
