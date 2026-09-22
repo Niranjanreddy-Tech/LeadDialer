@@ -132,7 +132,7 @@ class LeadDialerApp : Application() {
 
         WorkManager.getInstance(this).enqueueUniquePeriodicWork(
             AttendanceSelfieCleanupWorker.WORK_NAME,
-            ExistingPeriodicWorkPolicy.KEEP,
+            ExistingPeriodicWorkPolicy.UPDATE,
             cleanupRequest
         )
     }

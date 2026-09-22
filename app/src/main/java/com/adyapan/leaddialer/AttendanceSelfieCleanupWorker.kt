@@ -28,17 +28,17 @@ class AttendanceSelfieCleanupWorker(
         const val WORK_NAME = "attendance_selfie_cleanup"
         private const val TAG = "SelfieCleanupWorker"
         private const val RETENTION_DAYS = 45
-    }
 
-    override suspend fun doWork(): Result {
-        return try {
-            val uid = FirebaseAuth.getInstance().currentUser?.uid
-            if (uid == null) {
-                Log.d(TAG, "No user logged in, skipping cleanup.")
-                return Result.success()
+        suspend fun runCleanup(context: Context) {
+            val uid = FirebaseAuth.getInstance().currentUser?.uid ?: return
+            val prefs = context.getSharedPreferences("AppStartupPrefs", Context.MODE_PRIVATE)
+            val lastCleanup = prefs.getLong("last_selfie_cleanup_ms", 0L)
+            val now = System.currentTimeMillis()
+            if (now - lastCleanup < 24 * 60 * 60 * 1000L) {
+                return // Only once per 24 hours
             }
 
-            // 60 दिन पहले की date calculate करें
+            // 45 दिन पहले की date calculate करें
             val cal = Calendar.getInstance()
             cal.add(Calendar.DAY_OF_YEAR, -RETENTION_DAYS)
             val thresholdDate = SimpleDateFormat("yyyy-MM-dd", Locale.getDefault()).format(cal.time)
@@ -47,7 +47,7 @@ class AttendanceSelfieCleanupWorker(
 
             val db = FirebaseFirestore.getInstance()
 
-            // 60 दिन से पुराने records fetch करें
+            // 45 दिन से पुराने records fetch करें
             val snap = db.collection("attendance")
                 .document(uid)
                 .collection("dates")
@@ -57,10 +57,11 @@ class AttendanceSelfieCleanupWorker(
 
             if (snap.isEmpty) {
                 Log.d(TAG, "No old records found, nothing to clean.")
-                return Result.success()
+                prefs.edit().putLong("last_selfie_cleanup_ms", now).apply()
+                return
             }
 
-            // Batch में सिर्फ selfie fields delete करें (बाकी सब रहे)
+            // Batch में सिर्फ selfie fields delete करें (timing and status सुरक्षित रहते हैं)
             val batch = db.batch()
             var deleteCount = 0
 
@@ -83,9 +84,14 @@ class AttendanceSelfieCleanupWorker(
             } else {
                 Log.d(TAG, "No selfies to delete in old records.")
             }
+            prefs.edit().putLong("last_selfie_cleanup_ms", now).apply()
+        }
+    }
 
+    override suspend fun doWork(): Result {
+        return try {
+            runCleanup(applicationContext)
             Result.success()
-
         } catch (e: Exception) {
             Log.e(TAG, "Cleanup failed: ${e.message}")
             Result.retry() // अगर fail हो तो दोबारा try करे

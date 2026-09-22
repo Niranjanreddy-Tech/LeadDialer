@@ -240,6 +240,23 @@ object AppStartupHelper {
         }
     }
 
+    /**
+     * Auto-deletes attendance selfie photos older than 45 days from Firestore.
+     * Preserves check-in time, check-out time, date, status, and location 100%.
+     * Only deletes heavy Base64 selfie images to free Firestore storage.
+     * Throttled to run at most once every 24 hours.
+     */
+    fun cleanOldAttendanceSelfies(context: Context) {
+        CoroutineScope(Dispatchers.IO).launch {
+            try {
+                if (!NetworkUtils.isOnline(context)) return@launch
+                AttendanceSelfieCleanupWorker.runCleanup(context)
+            } catch (e: Exception) {
+                Log.e(TAG, "cleanOldAttendanceSelfies error: ${e.message}")
+            }
+        }
+    }
+
     // ── 4. Call Records Sync Safety Net — Guarantees zero missed calls from offline ──
 
     /**
