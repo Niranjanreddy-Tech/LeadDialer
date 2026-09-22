@@ -724,7 +724,7 @@ object FirestoreSource {
 
         // ── Only RTDB — all new call records go here (old Firestore removed to save reads) ──
         try {
-            val targetRef = if (isAdmin) rtdbCalls else rtdbCalls.child(uid)
+            val targetRef = if (isAdmin) rtdbCalls else rtdbCalls.child(uid).limitToLast(100)
             val rtdbSnap = targetRef.get().await()
             if (isAdmin) {
                 rtdbSnap.children.forEach { userNode ->
