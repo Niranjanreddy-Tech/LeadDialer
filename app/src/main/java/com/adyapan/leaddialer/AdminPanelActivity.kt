@@ -87,16 +87,6 @@ class AdminPanelActivity : AppCompatActivity() {
             navView?.setCheckedItem(R.id.navAdminDashboard)
         }
 
-        // Real-time unread badge on Messages item in side drawer
-        FirebaseFirestore.getInstance()
-            .collection("adminReplies")
-            .whereEqualTo("read", false)
-            .addSnapshotListener { snap, _ ->
-                val unread = snap?.size() ?: 0
-                val msgItem = navView?.menu?.findItem(R.id.navAdminMessages)
-                msgItem?.title = if (unread > 0) "Messages ($unread)" else "Messages"
-            }
-
         navView?.setNavigationItemSelectedListener { item ->
             when (item.itemId) {
                 R.id.navAdminDashboard -> {
@@ -109,22 +99,6 @@ class AdminPanelActivity : AppCompatActivity() {
                 }
                 R.id.navAdminAttendance -> {
                     loadFragment(AdminAttendanceFragment(), "Attendance")
-                    fab.hide()
-                }
-                R.id.navAdminLeaves -> {
-                    loadFragment(AdminLeavesFragment(), "Leaves")
-                    fab?.hide()
-                }
-                R.id.navAdminMessages -> {
-                    loadFragment(AdminInboxFragment(), "Messages")
-                    fab.hide()
-                }
-                R.id.navAdminRecruitment -> {
-                    loadFragment(AdminComposeFragment.newInstance("recruitment"), "Recruitment")
-                    fab.hide()
-                }
-                R.id.navAdminDocuments -> {
-                    loadFragment(AdminComposeFragment.newInstance("documents"), "Documents")
                     fab.hide()
                 }
                 R.id.navAdminAnnouncements -> {

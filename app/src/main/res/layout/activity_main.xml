@@ -82,8 +82,7 @@
             android:layout_alignParentTop="true"
             android:paddingBottom="90dp"
             android:clipToPadding="false"
-            android:clipChildren="false"
-            tools:layout="@layout/fragment_dashboard" />
+            android:clipChildren="false" />
 
         <!--  Island Nav Bar — floats over the bottom of the screen -->
         <com.adyapan.leaddialer.IslandNavBar

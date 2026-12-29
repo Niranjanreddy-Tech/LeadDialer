@@ -79,9 +79,6 @@
             android:name=".AdminEmployeeLeavesActivity"
             android:exported="false" />
         <activity
-            android:name=".AdminEmployeeInboxActivity"
-            android:exported="false" />
-        <activity
             android:name=".CustomCameraActivity"
             android:screenOrientation="portrait"
             android:exported="false" />

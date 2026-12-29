@@ -151,16 +151,11 @@ dependencies {
     implementation("androidx.exifinterface:exifinterface:1.3.7")
     implementation("androidx.work:work-runtime-ktx:2.9.0")
 
-    // Video
-    implementation("com.google.android.exoplayer:exoplayer:2.19.1")
-
     implementation(libs.androidx.appcompat)
     implementation(libs.material)
     implementation(libs.androidx.activity)
     implementation(libs.androidx.constraintlayout)
     implementation("androidx.recyclerview:recyclerview:1.3.1")
-
-    implementation("com.airbnb.android:lottie:6.4.0")
 
     implementation("org.jetbrains.kotlinx:kotlinx-coroutines-android:1.7.3")
 
@@ -168,8 +163,6 @@ dependencies {
     implementation(libs.androidx.room.ktx)
     // implementation(libs.firebase.database.ktx)
     ksp(libs.androidx.room.compiler)
-
-    implementation("com.github.denzcoskun:ImageSlideshow:0.1.2")
 
     implementation("org.apache.poi:poi:5.2.3") {
         exclude(group = "com.google.guava", module = "listenablefuture")

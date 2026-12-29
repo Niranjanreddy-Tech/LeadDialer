@@ -85,7 +85,6 @@
 -keep class com.adyapan.leaddialer.SaleRecord { *; }
 -keep class com.adyapan.leaddialer.InboxMessage { *; }
 -keep class com.adyapan.leaddialer.ChatEntry { *; }
--keep class com.adyapan.leaddialer.OnboardingItem { *; }
 -keep class com.adyapan.leaddialer.SlideItem { *; }
 
 # ─── Adapter / UI data classes (used via RecyclerView adapters) ───────────────
@@ -131,12 +130,6 @@
 
 -keepattributes SourceFile,LineNumberTable
 -renamesourcefileattribute SourceFile
-
--keep class com.airbnb.lottie.** { *; }
--dontwarn com.airbnb.lottie.**
-
--keep class com.google.android.exoplayer2.** { *; }
--dontwarn com.google.android.exoplayer2.**
 
 -dontwarn javax.xml.**
 -dontwarn org.xml.sax.**
