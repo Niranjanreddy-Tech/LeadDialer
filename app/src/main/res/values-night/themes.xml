@@ -15,9 +15,7 @@
         <item name="android:textColorPrimary">@color/text_primary</item>
         <item name="android:textColorSecondary">@color/text_secondary</item>
 
-        <!-- Dark status bar & nav bar -->
-        <item name="android:statusBarColor">#121212</item>
-        <item name="android:navigationBarColor">#1A1A1A</item>
+        <!-- Dark status bar & nav bar icons -->
         <item name="android:windowLightStatusBar" tools:targetApi="m">false</item>
         <item name="android:windowLightNavigationBar" tools:targetApi="o_mr1">false</item>
 

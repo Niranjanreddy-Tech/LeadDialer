@@ -40,16 +40,13 @@
 -keep class org.apache.commons.** { *; }
 -dontwarn org.apache.commons.**
 
-# Google Guava
--keep class com.google.common.** { *; }
+# Google Guava (ships its own consumer rules)
 -dontwarn com.google.common.**
 -dontwarn com.google.errorprone.**
 -dontwarn com.google.j2objc.**
 -dontwarn sun.misc.Unsafe
 
-# Firebase
--keep class com.google.firebase.** { *; }
--keep class com.google.android.gms.** { *; }
+# Firebase & Play Services (ship their own consumer rules — avoid broad -keep so R8 optimizes DEX >25%)
 -dontwarn com.google.firebase.**
 -dontwarn com.google.android.gms.**
 
@@ -123,9 +120,7 @@
 -keep public class * extends androidx.work.Worker
 -keep public class * extends androidx.work.ListenableWorker
 
--keep class androidx.lifecycle.** { *; }
 -dontwarn androidx.lifecycle.**
--keep class androidx.security.crypto.** { *; }
 -dontwarn androidx.security.crypto.**
 
 -keepattributes SourceFile,LineNumberTable
@@ -160,15 +155,11 @@
 -keepattributes InnerClasses
 -keepattributes EnclosingMethod
 
-# Glide
+# Glide (ships its own consumer rules)
 -keep public class * implements com.bumptech.glide.module.GlideModule
--keep class com.bumptech.glide.** { *; }
--dontwarn com.bumptech.glide.**
 
 # ── Apache POI ServiceLoader / SPI (CRITICAL for Excel parsing) ───────────────
 # POI uses Java ServiceLoader to dynamically load implementations.
-# Without these rules, SPI classes get stripped and Excel fails silently.
--keep class * implements java.util.Iterator { *; }
 -keepclassmembers class * {
     public static ** provider();
 }
@@ -183,10 +174,6 @@
 -keepnames class * implements java.util.ServiceLoader
 -keep class * implements org.apache.poi.ss.formula.** { *; }
 
-# Java reflection used by POI internally
--keepclassmembers class * {
-    @java.lang.reflect.** *;
-}
 -keepclasseswithmembernames class * {
     native <methods>;
 }

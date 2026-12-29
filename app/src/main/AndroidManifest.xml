@@ -80,7 +80,6 @@
             android:exported="false" />
         <activity
             android:name=".CustomCameraActivity"
-            android:screenOrientation="portrait"
             android:exported="false" />
 
 
