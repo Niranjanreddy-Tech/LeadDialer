@@ -11,7 +11,7 @@ import java.util.Locale
  * Firebase Console parameters (Client):
  * - attendance_start_time   (String, e.g. "11:15")
  * - attendance_cutoff_time  (String, e.g. "11:15")
- * - attendance_grace_period (Number, minutes, e.g. 15)
+ * - attendance_grace_period (Number, minutes, e.g. 0)
  * - half_day_time           (String, e.g. "13:00")
  * - late_marking_enabled    (Boolean, e.g. true)
  */
@@ -27,7 +27,7 @@ object RemoteConfigManager {
 
     private const val DEFAULT_START_TIME = "11:15"
     private const val DEFAULT_CUTOFF_TIME = "11:15"
-    private const val DEFAULT_GRACE_PERIOD_MINUTES = 15L
+    private const val DEFAULT_GRACE_PERIOD_MINUTES = 0L
     private const val DEFAULT_HALF_DAY_TIME = "13:00"
     private const val DEFAULT_LATE_MARKING_ENABLED = true
 
@@ -166,9 +166,9 @@ object RemoteConfigManager {
     /**
      * Check whether the given 24-hour clock time counts as Late under Remote Config.
      */
-    fun isLate(hour: Int, minute: Int): Boolean {
+    fun isLate(hour: Int, minute: Int, second: Int = 0): Boolean {
         if (!isLateMarkingEnabled()) return false
-        val totalSeconds = hour * 3600 + minute * 60
+        val totalSeconds = hour * 3600 + minute * 60 + second
         return totalSeconds > getGraceEndSeconds()
     }
 

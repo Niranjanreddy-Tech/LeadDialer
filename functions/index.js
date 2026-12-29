@@ -2,6 +2,8 @@ const { initializeApp }  = require("firebase-admin/app");
 const { getFirestore }   = require("firebase-admin/firestore");
 const { getMessaging }   = require("firebase-admin/messaging");
 const { getDatabase }    = require("firebase-admin/database");
+const { getRemoteConfig } = require("firebase-admin/remote-config");
+const { FieldValue }     = require("firebase-admin/firestore");
 
 const { onDocumentCreated, onDocumentUpdated, onDocumentWritten } = require("firebase-functions/v2/firestore");
 const { onSchedule }     = require("firebase-functions/v2/scheduler");
@@ -531,6 +533,166 @@ exports.sendNotificationOnThoughtOfTheDay = onDocumentWritten(
             return null;
         } catch (error) {
             console.error("sendNotificationOnThoughtOfTheDay ERROR:", error);
+            return null;
+        }
+    }
+);
+
+// ─────────────────────────────────────────────────────────────────────────────
+// 8. SERVER-SIDE ATTENDANCE RULES (No Play Store / App Store update needed!)
+//    Reads Firebase Remote Config template directly and updates newly created
+//    attendance docs from OLD app builds in real time.
+// ─────────────────────────────────────────────────────────────────────────────
+const ATTENDANCE_RC_CACHE_TTL_MS = 60 * 1000; // 1 minute cache
+let attendanceRcCache = {
+    fetchedAt: 0,
+    config: null,
+};
+
+function parseTimeToSeconds(timeStr, fallbackSeconds) {
+    if (!timeStr || typeof timeStr !== "string") return fallbackSeconds;
+    const cleaned = timeStr.trim();
+    if (!cleaned) return fallbackSeconds;
+    const parts = cleaned.split(":");
+    if (parts.length < 2) return fallbackSeconds;
+    const h = Number(parts[0].trim());
+    const m = Number(parts[1].trim());
+    const s = parts.length > 2 ? Number(parts[2].trim()) : 0;
+    if (
+        !Number.isInteger(h) || !Number.isInteger(m) || !Number.isInteger(s) ||
+        h < 0 || h > 23 || m < 0 || m > 59 || s < 0 || s > 59
+    ) {
+        return fallbackSeconds;
+    }
+    return h * 3600 + m * 60 + s;
+}
+
+function getTemplateString(params, key) {
+    const param = params && params[key];
+    const raw = param && param.defaultValue && param.defaultValue.value;
+    return typeof raw === "string" ? raw.trim() : "";
+}
+
+async function getAttendanceRemoteConfig() {
+    const now = Date.now();
+    if (attendanceRcCache.config && (now - attendanceRcCache.fetchedAt) < ATTENDANCE_RC_CACHE_TTL_MS) {
+        return attendanceRcCache.config;
+    }
+
+    const fallback = attendanceRcCache.config || {
+        startTime: "11:15",
+        cutoffTime: "11:15",
+        graceMinutes: 0,
+        halfDayTime: "13:00",
+        lateMarkingEnabled: true,
+    };
+
+    try {
+        const template = await getRemoteConfig().getTemplate();
+        const params = template.parameters || {};
+
+        const startTime = getTemplateString(params, "attendance_start_time") || "11:15";
+        // Fallback to attendance_start_time if attendance_cutoff_time is missing/empty
+        const cutoffTime = getTemplateString(params, "attendance_cutoff_time") || startTime;
+        const rawGrace = getTemplateString(params, "attendance_grace_period");
+        const parsedGrace = rawGrace !== "" ? Number(rawGrace) : 0;
+        const graceMinutes = Number.isFinite(parsedGrace) && parsedGrace >= 0 ? Math.floor(parsedGrace) : 0;
+        const halfDayTime = getTemplateString(params, "half_day_time") || "13:00";
+        const rawLate = getTemplateString(params, "late_marking_enabled").toLowerCase();
+        const lateMarkingEnabled = rawLate === "" ? true : rawLate !== "false";
+
+        const config = { startTime, cutoffTime, graceMinutes, halfDayTime, lateMarkingEnabled };
+        attendanceRcCache = { fetchedAt: now, config };
+        return config;
+    } catch (error) {
+        console.error("getAttendanceRemoteConfig ERROR:", error);
+        return fallback;
+    }
+}
+
+function evaluateAttendanceStatus(timeStr, cfg) {
+    const totalSeconds = parseTimeToSeconds(timeStr, -1);
+    if (totalSeconds < 0) return null;
+
+    const cutoffSeconds = parseTimeToSeconds(cfg.cutoffTime, 11 * 3600 + 15 * 60);
+    const graceEndSeconds = cutoffSeconds + (cfg.graceMinutes * 60);
+    const halfDaySeconds = parseTimeToSeconds(cfg.halfDayTime, 13 * 3600);
+
+    if (totalSeconds <= cutoffSeconds) return "Present";
+    if (totalSeconds > halfDaySeconds) return "Half Day";
+    if (totalSeconds <= graceEndSeconds) return "Present";
+    return cfg.lateMarkingEnabled ? "Late" : "Present";
+}
+
+function evaluateIsLate(timeStr, cfg) {
+    const totalSeconds = parseTimeToSeconds(timeStr, -1);
+    if (totalSeconds < 0) return null;
+    if (!cfg.lateMarkingEnabled) return false;
+
+    const cutoffSeconds = parseTimeToSeconds(cfg.cutoffTime, 11 * 3600 + 15 * 60);
+    const graceEndSeconds = cutoffSeconds + (cfg.graceMinutes * 60);
+    return totalSeconds > graceEndSeconds;
+}
+
+exports.applyAttendanceRulesOnCheckIn = onDocumentCreated(
+    "attendance/{userId}/dates/{dateId}",
+    async (event) => {
+        try {
+            if (!event.data) return null;
+            const data = event.data.data() || {};
+
+            // Never override manual Admin attendance or already-checked-out early leave records
+            if (data.manuallySet === true || data.earlyLeave === true) return null;
+            if (!data.checkIn) return null;
+
+            const cfg = await getAttendanceRemoteConfig();
+            const computedStatus = evaluateAttendanceStatus(data.checkIn, cfg);
+            if (!computedStatus || computedStatus === data.status) return null;
+
+            await event.data.ref.update({
+                status: computedStatus,
+                ruleAppliedByServer: true,
+                ruleAppliedAt: FieldValue.serverTimestamp(),
+            });
+
+            console.log(
+                `applyAttendanceRulesOnCheckIn: ${event.params.userId}/${event.params.dateId} ` +
+                `checkIn=${data.checkIn} ${data.status} -> ${computedStatus}`
+            );
+            return null;
+        } catch (error) {
+            console.error("applyAttendanceRulesOnCheckIn ERROR:", error);
+            return null;
+        }
+    }
+);
+
+exports.applyAttendanceRulesOnPunchIn = onDocumentCreated(
+    "attendance/{docId}",
+    async (event) => {
+        try {
+            if (!event.data) return null;
+            const data = event.data.data() || {};
+
+            if (data.manuallySet === true || !data.punchInTime) return null;
+
+            const cfg = await getAttendanceRemoteConfig();
+            const computedIsLate = evaluateIsLate(data.punchInTime, cfg);
+            if (typeof computedIsLate !== "boolean" || computedIsLate === data.isLate) return null;
+
+            await event.data.ref.update({
+                isLate: computedIsLate,
+                ruleAppliedByServer: true,
+                ruleAppliedAt: FieldValue.serverTimestamp(),
+            });
+
+            console.log(
+                `applyAttendanceRulesOnPunchIn: ${event.params.docId} ` +
+                `punchInTime=${data.punchInTime} isLate=${data.isLate} -> ${computedIsLate}`
+            );
+            return null;
+        } catch (error) {
+            console.error("applyAttendanceRulesOnPunchIn ERROR:", error);
             return null;
         }
     }
