@@ -102,8 +102,16 @@ object RemoteConfigManager {
     fun getAttendanceStartTime(): String =
         safeGetString(KEY_ATTENDANCE_START_TIME, DEFAULT_START_TIME)
 
-    fun getAttendanceCutoffTime(): String =
-        safeGetString(KEY_ATTENDANCE_CUTOFF_TIME, DEFAULT_CUTOFF_TIME)
+    fun getAttendanceCutoffTime(): String = try {
+        val cutoffValue = remoteConfig.getValue(KEY_ATTENDANCE_CUTOFF_TIME)
+        if (cutoffValue.source == FirebaseRemoteConfig.VALUE_SOURCE_REMOTE) {
+            cutoffValue.asString().trim().ifEmpty { getAttendanceStartTime() }
+        } else {
+            getAttendanceStartTime()
+        }
+    } catch (e: Exception) {
+        getAttendanceStartTime()
+    }
 
     fun getGracePeriodMinutes(): Int = try {
         remoteConfig.getLong(KEY_ATTENDANCE_GRACE_PERIOD).toInt().coerceAtLeast(0)
