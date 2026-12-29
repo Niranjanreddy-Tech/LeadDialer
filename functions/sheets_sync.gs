@@ -956,7 +956,7 @@ function runManualMigrationForAllSheets() {
 
 function testLeaveEmail() {
   handleLeaveEmail({
-    adminEmail:"hr@adyapan.com,mounika@adyapan.com,gulshan12216935@gmail.com",
+    adminEmail:"hr@adyapan.com,mounika@adyapan.com",
     empName:"Test User", empEmail:"test@gmail.com",
     leaveType:"Sick Leave", fromDate:"10/01/2025", toDate:"11/01/2025", reason:"Testing"
   });
