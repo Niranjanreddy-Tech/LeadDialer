@@ -154,8 +154,8 @@ class AttendanceViewModel(application: Application) : AndroidViewModel(applicati
 
         val hour   = now.get(Calendar.HOUR_OF_DAY)
         val minute = now.get(Calendar.MINUTE)
-        // Late check-in threshold set to 11:30 AM
-        val isLate = (hour > 11) || (hour == 11 && minute > 30)
+        // Late check-in threshold controlled by Firebase Remote Config
+        val isLate = RemoteConfigManager.isLate(hour, minute)
 
         var employeeName = SheetsSync.getEmployeeNameStatic(context)
         if (employeeName == "Unknown" || employeeName.isEmpty()) {
@@ -211,8 +211,8 @@ class AttendanceViewModel(application: Application) : AndroidViewModel(applicati
         val now    = Calendar.getInstance()
         val hour   = now.get(Calendar.HOUR_OF_DAY)
         val minute = now.get(Calendar.MINUTE)
-        // Late check-in threshold set to 11:30 AM
-        return (hour > 11) || (hour == 11 && minute > 30)
+        // Late check-in threshold controlled by Firebase Remote Config
+        return RemoteConfigManager.isLate(hour, minute)
     }
 
     fun getCurrentTime(): String = timeFormat.format(Calendar.getInstance().time)

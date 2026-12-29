@@ -33,6 +33,7 @@
 
     <!-- Question -->
     <TextView
+        android:id="@+id/tvLateQuestion"
         android:layout_width="match_parent"
         android:layout_height="wrap_content"
         android:text="11:30 AM tak call shuru nahi ki — wajah batayein:"

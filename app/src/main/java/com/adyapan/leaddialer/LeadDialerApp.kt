@@ -98,6 +98,9 @@ class LeadDialerApp : Application() {
         // Jaise hi internet wapas aata hai, Firebase KHUD APNE AAP sync kar deta hai.
         FirebaseDatabase.getInstance().setPersistenceEnabled(true)
 
+        // Initialize Firebase Remote Config (attendance timing parameters)
+        RemoteConfigManager.init()
+
         scheduleSelfieCleanup()
         scheduleLeadCleanup()
     }

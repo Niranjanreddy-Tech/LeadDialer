@@ -176,6 +176,9 @@ class AttendanceActivity : AppCompatActivity() {
             startActivity(android.content.Intent(this, EmployeeAttendanceActivity::class.java))
         }
 
+        // Refresh Remote Config attendance timing parameters
+        RemoteConfigManager.refresh()
+
         // Load user designation & attendance records
         loadUserData()
 
@@ -989,66 +992,8 @@ class AttendanceActivity : AppCompatActivity() {
             }
     }
 
-    private fun isExceptionCheckInTime(timeStr: String): Boolean {
-        if (timeStr.isBlank() || timeStr == "N/A" || timeStr == "--") return false
-        try {
-            val parts = timeStr.split(":")
-            if (parts.size >= 2) {
-                val h = parts[0].toInt()
-                val m = parts[1].toInt()
-                val s = if (parts.size > 2) parts[2].toInt() else 0
-                val totalSeconds = h * 3600 + m * 60 + s
-                // 11:00:01 to 11:15:00
-                // 11:00:00 is 39600 seconds
-                // 11:15:00 is 40500 seconds
-                return totalSeconds in 39601..40500
-            }
-        } catch (e: Exception) {
-            // ignore
-        }
-        return false
-    }
-
-    private fun getExceptionCountForCurrentMonth(): Int {
-        val monthPrefix = SimpleDateFormat("yyyy-MM-", Locale.getDefault()).format(Date())
-        var count = 0
-        for ((dateKey, timeStr) in checkInTimeMap) {
-            if (dateKey.startsWith(monthPrefix)) {
-                if (isExceptionCheckInTime(timeStr) && attendanceMap[dateKey] == "Present") {
-                    count++
-                }
-            }
-        }
-        return count
-    }
-
     private fun determineStatusForTime(timeStr: String): String {
-        try {
-            val parts = timeStr.split(":")
-            if (parts.size >= 2) {
-                val h = parts[0].toInt()
-                val m = parts[1].toInt()
-                val s = if (parts.size > 2) parts[2].toInt() else 0
-                val totalSeconds = h * 3600 + m * 60 + s
-                
-                return when {
-                    totalSeconds <= 39600 -> "Present" // Up to 11:00:00
-                    totalSeconds <= 40500 -> {         // 11:00:01 to 11:15:00
-                        val priorExceptions = getExceptionCountForCurrentMonth()
-                        if (priorExceptions < 3) {
-                            "Present" // 3 times grace exception in a month
-                        } else {
-                            // After 3 exceptions: up to 11:05:00 is Late, after 11:05:00 is direct Half Day
-                            if (totalSeconds <= 39900) "Late" else "Half Day"
-                        }
-                    }
-                    else -> "Half Day"                 // 11:15:01 onwards -> direct Half Day
-                }
-            }
-        } catch (e: Exception) {
-            // Fallback if parsing fails
-        }
-        return "Present"
+        return RemoteConfigManager.determineAttendanceStatus(timeStr)
     }
 
     private fun getStatus(): String {

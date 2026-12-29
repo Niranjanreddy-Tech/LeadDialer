@@ -37,10 +37,13 @@ object LateReasonDialog {
             .inflate(R.layout.dialog_late_reason, null)
 
         val tvTime        = dialogView.findViewById<TextView>(R.id.tvLateTime)
+        val tvQuestion    = dialogView.findViewById<TextView>(R.id.tvLateQuestion)
         val radioGroup    = dialogView.findViewById<RadioGroup>(R.id.radioGroupReasons)
         val etOtherReason = dialogView.findViewById<EditText>(R.id.etOtherReason)
 
-        tvTime.text = "Your punch-in time: $currentTime\n(After 11:30 AM)"
+        val lateCutoffDisplay = RemoteConfigManager.getLateThresholdDisplayTime()
+        tvTime.text = "Your punch-in time: $currentTime\n(After $lateCutoffDisplay)"
+        tvQuestion?.text = "$lateCutoffDisplay tak call shuru nahi ki — wajah batayein:"
 
         REASONS.forEachIndexed { index, reason ->
             val rb = RadioButton(context).apply {
