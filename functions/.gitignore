@@ -1,2 +1,4 @@
 node_modules/
 *.local
+users_backup.json
+users_check.json

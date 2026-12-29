@@ -27,3 +27,5 @@ secrets.properties
 functions/node_modules/
 .firebase/
 firebase-debug.log
+.kotlin/
+*.log
