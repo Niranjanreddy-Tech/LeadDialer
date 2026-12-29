@@ -412,15 +412,16 @@ fun HRPortalMainLayout(
                         )
                     }
                     HRScreen.Leaves -> {
-                        AdminLeavesScreen(
-                            viewModel = viewModel,
-                            onItemClick = { emp ->
-                                val intent = Intent(context, AdminEmployeeLeavesActivity::class.java)
-                                    .putExtra("uid", emp.userId)
-                                    .putExtra("name", emp.employeeName)
-                                context.startActivity(intent)
-                            }
-                        )
+                        Box(
+                            modifier = Modifier.fillMaxSize(),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            Text(
+                                text = "Leaves view has been removed.",
+                                color = Color(0xFF7F8C8D),
+                                fontSize = 14.sp
+                            )
+                        }
                     }
                     HRScreen.Documents -> DocumentsScreen()
                     HRScreen.Announcements -> AnnouncementsScreen()

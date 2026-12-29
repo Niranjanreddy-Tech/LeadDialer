@@ -45,6 +45,17 @@ import java.io.ByteArrayOutputStream
 import java.text.SimpleDateFormat
 import java.util.*
 
+data class ChatEntry(
+    val id        : String  = "",
+    val from      : String  = "",
+    val text      : String  = "",
+    val timestamp : Long    = 0L,
+    val isReply   : Boolean = false,
+    val fileUrl   : String  = "",
+    val fileName  : String  = "",
+    val fileType  : String  = ""
+)
+
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun ChatThreadScreen(
