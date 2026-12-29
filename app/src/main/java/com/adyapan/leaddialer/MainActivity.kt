@@ -421,22 +421,11 @@ class MainActivity : AppCompatActivity(),
                     islandNav.setSelectedItemId(R.id.nav_center)
                     navView.setCheckedItem(R.id.navCallHistory)
                 }
-                is ReportsFragment -> {
-                    supportActionBar?.title = "Reports"
-                    navView.setCheckedItem(R.id.navReports)
-                }
                 is ProfileFragment -> {
                     supportActionBar?.title = "Profile"
                 }
-                is EmployeeDocumentsFragment -> {
-                    supportActionBar?.title = "Documents"
-                    navView.setCheckedItem(R.id.navDocuments)
-                }
                 is SettingsFragment -> {
                     supportActionBar?.title = "Settings"
-                }
-                is InboxFragment -> {
-                    supportActionBar?.title = "Inbox"
                 }
                 is CalendarFragment -> {
                     supportActionBar?.title = "Calendar"
@@ -772,20 +761,6 @@ class MainActivity : AppCompatActivity(),
                     R.id.navCallHistory -> {
                         loadFragment(CallHistoryFragment(), "Call History")
                         islandNav.setSelectedItemId(R.id.nav_center)
-                    }
-                    R.id.navReports -> {
-                        supportFragmentManager.popBackStack(null,
-                            androidx.fragment.app.FragmentManager.POP_BACK_STACK_INCLUSIVE)
-                        loadFragment(ReportsFragment(), "Reports")
-                    }
-                    R.id.navInbox -> {
-                        loadFragment(InboxFragment(), "Inbox")
-                        // Inbox has no IslandNav equivalent — deselect all
-                        islandNav.setSelectedItemId(-1)
-                    }
-                    R.id.navDocuments -> {
-                        loadFragment(EmployeeDocumentsFragment(), "Documents")
-                        islandNav.setSelectedItemId(-1)
                     }
                     R.id.navSettings -> {
                         loadFragment(SettingsFragment(), "Settings")

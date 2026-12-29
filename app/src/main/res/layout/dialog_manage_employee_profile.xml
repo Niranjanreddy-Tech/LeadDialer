@@ -1,6 +1,11 @@
 <?xml version="1.0" encoding="utf-8"?>
-<LinearLayout
+<ScrollView
     xmlns:android="http://schemas.android.com/apk/res/android"
+    android:layout_width="match_parent"
+    android:layout_height="wrap_content"
+    android:fillViewport="true">
+
+<LinearLayout
     android:layout_width="match_parent"
     android:layout_height="wrap_content"
     android:background="@drawable/bg_dialog_glass"
@@ -84,6 +89,7 @@
         android:layout_marginBottom="12dp"/>
 
     <TextView
+        android:id="@+id/tvAssignLocationLabel"
         android:layout_width="wrap_content"
         android:layout_height="wrap_content"
         android:text="Assign Office Location"
@@ -123,6 +129,7 @@
 
     <!-- ── Team Leader Assignment ─────────────────────────── -->
     <TextView
+        android:id="@+id/tvAssignTlLabel"
         android:layout_width="wrap_content"
         android:layout_height="wrap_content"
         android:text="Assign Team Leader"
@@ -171,3 +178,4 @@
         android:backgroundTint="#FFEBEB"/>
 
 </LinearLayout>
+</ScrollView>

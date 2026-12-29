@@ -1,5 +1,7 @@
 package com.adyapan.leaddialer
 
+import android.Manifest
+import android.content.pm.PackageManager
 import android.os.Bundle
 import android.os.CountDownTimer
 import android.view.LayoutInflater
@@ -7,7 +9,9 @@ import android.view.View
 import android.view.ViewGroup
 import android.widget.TextView
 import android.widget.Toast
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.appcompat.app.AlertDialog
+import androidx.core.content.ContextCompat
 import androidx.fragment.app.Fragment
 import androidx.lifecycle.ViewModelProvider
 import androidx.lifecycle.lifecycleScope
@@ -44,6 +48,37 @@ class CallHistoryFragment : Fragment() {
     private var liveGapTimer: CountDownTimer? = null
 
     private var currentSummaryDate: Long = System.currentTimeMillis()
+    private var pendingCallLead: Lead? = null
+
+    private val callPermissionLauncher = registerForActivityResult(
+        ActivityResultContracts.RequestPermission()
+    ) { granted ->
+        if (granted) {
+            pendingCallLead?.let { placeDirectCall(it) }
+        } else {
+            Toast.makeText(requireContext(), "Call permission denied", Toast.LENGTH_SHORT).show()
+        }
+    }
+
+    private fun placeDirectCall(lead: Lead) {
+        if (lead.phone.isBlank()) {
+            Toast.makeText(requireContext(), "No phone number available", Toast.LENGTH_SHORT).show()
+            return
+        }
+        val hasPerm = ContextCompat.checkSelfPermission(
+            requireContext(), Manifest.permission.CALL_PHONE
+        ) == PackageManager.PERMISSION_GRANTED
+        if (!hasPerm) {
+            pendingCallLead = lead
+            callPermissionLauncher.launch(Manifest.permission.CALL_PHONE)
+            return
+        }
+        CallManager.currentLead = lead
+        CallManager.callActive = true
+        CallManager.placeCall(requireContext(), lead) { intent ->
+            startActivity(intent)
+        }
+    }
 
     override fun onCreateView(
         inflater: LayoutInflater,
@@ -80,7 +115,16 @@ class CallHistoryFragment : Fragment() {
         val btnPrevDay = view.findViewById<TextView>(R.id.btnPrevDay)
         val btnNextDay = view.findViewById<TextView>(R.id.btnNextDay)
 
-        callAdapter = CallRecordAdapter()
+        callAdapter = CallRecordAdapter(
+            onCallClick = { record ->
+                val lead = Lead(
+                    name = record.name.ifBlank { "Manual Dial" },
+                    phone = record.phone,
+                    status = record.status
+                )
+                placeDirectCall(lead)
+            }
+        )
         rvHistory.layoutManager = LinearLayoutManager(requireContext())
         rvHistory.adapter = callAdapter
 

@@ -97,8 +97,56 @@ fun CalendarComposeScreen(
         holidayMap = FirestoreSource.fetchHolidaysOnce()
     }
 
+    // Real-time selfie attendance from attendance/{uid}/dates/{yyyy-MM-dd}
+    val uid = remember { FirebaseAuth.getInstance().currentUser?.uid }
+    var selfieAttendanceMap by remember { mutableStateOf(emptyMap<String, Map<String, String>>()) }
+
+    DisposableEffect(uid) {
+        if (uid == null) {
+            onDispose {}
+        } else {
+            val reg = com.google.firebase.firestore.FirebaseFirestore.getInstance()
+                .collection("attendance").document(uid).collection("dates")
+                .addSnapshotListener { snap, _ ->
+                    if (snap != null) {
+                        val map = mutableMapOf<String, Map<String, String>>()
+                        for (doc in snap.documents) {
+                            val checkIn = doc.getString("checkIn") ?: ""
+                            val checkOut = doc.getString("checkOut") ?: ""
+                            val status = doc.getString("status") ?: "Present"
+                            map[doc.id] = mapOf(
+                                "status" to status,
+                                "checkIn" to checkIn,
+                                "checkOut" to checkOut
+                            )
+                        }
+                        selfieAttendanceMap = map
+                    }
+                }
+            onDispose { reg.remove() }
+        }
+    }
+
     val todayStr = remember { dateFormat.format(Date()) }
+    val todayKey = remember { keyFormat.format(Date()) }
     val todayRec = records.find { it.date == todayStr }
+    val todaySelfie = selfieAttendanceMap[todayKey]
+    val totalPresentDays = remember(records, selfieAttendanceMap) {
+        val keys = mutableSetOf<String>()
+        records.forEach { rec ->
+            try {
+                val parsed = dateFormat.parse(rec.date)
+                if (parsed != null) keys.add(keyFormat.format(parsed))
+            } catch (_: Exception) {}
+        }
+        selfieAttendanceMap.forEach { (dateKey, info) ->
+            val st = info["status"] ?: ""
+            if (!st.equals("Absent", ignoreCase = true) && !st.equals("LOP", ignoreCase = true)) {
+                keys.add(dateKey)
+            }
+        }
+        keys.size
+    }
     val todayCallsCount = remember(callRecords) {
         val today = dateFormat.format(Date())
         val dedupedToday = deduplicateCalendarRecords(callRecords.filter { r ->
@@ -108,7 +156,9 @@ fun CalendarComposeScreen(
         dedupedToday.size
     }
 
-    val punchInText = if (todayRec != null) "Today's Punch-In: ${todayRec.punchInTime}" else "No Punch-In Today"
+    val punchInDisplay = todaySelfie?.get("checkIn")?.takeIf { it.isNotBlank() }
+        ?: todayRec?.punchInTime?.takeIf { it.isNotBlank() }
+    val punchInText = if (punchInDisplay != null) "Punch-In:\n$punchInDisplay" else "No Punch-In Today"
 
     fun isWeeklyOff(cal: Calendar): Boolean {
         return cal.get(Calendar.DAY_OF_WEEK) == Calendar.TUESDAY
@@ -145,7 +195,7 @@ fun CalendarComposeScreen(
                 TopStatsCard(
                     icon = Icons.Default.DateRange,
                     backgroundColor = Color(0xFF007AFF),
-                    text = "Total Days: ${records.size}"
+                    text = "Total Days: $totalPresentDays"
                 )
             }
         }
@@ -244,6 +294,8 @@ fun CalendarComposeScreen(
                                 val isCellFuture = cellDate.after(now)
                                 val isCellSelected = dateFormat.format(selectedDay.time) == cellDateStr
                                 val isCellOff = isWeeklyOff(cellDate)
+                                val cellHoliday = holidayMap[cellKey]
+                                val cellSelfie = selfieAttendanceMap[cellKey]
                                 val cellRec = records.find { it.date == cellDateStr }
 
                                 var cellBgColor = Color.Transparent
@@ -254,9 +306,34 @@ fun CalendarComposeScreen(
                                         cellBgColor = Color.Black.copy(alpha = 0.04f)
                                         cellTextColor = Color(0xFFAEAEB2)
                                     }
+                                    cellHoliday != null && !isCellFuture -> {
+                                        cellBgColor = Color(0xFFFF9500).copy(alpha = 0.14f)
+                                        cellTextColor = Color(0xFFEA580C)
+                                    }
                                     isCellFuture -> {
                                         cellBgColor = Color.Transparent
                                         cellTextColor = Color(0xFFAEAEB2)
+                                    }
+                                    cellSelfie != null -> {
+                                        val st = cellSelfie["status"] ?: "Present"
+                                        when {
+                                            st.equals("Absent", ignoreCase = true) || st.equals("LOP", ignoreCase = true) -> {
+                                                cellBgColor = Color(0xFFFF3B30).copy(alpha = 0.12f)
+                                                cellTextColor = Color(0xFFFF3B30)
+                                            }
+                                            st.equals("Late", ignoreCase = true) -> {
+                                                cellBgColor = Color(0xFFFF9500).copy(alpha = 0.2f)
+                                                cellTextColor = Color(0xFFFF9500)
+                                            }
+                                            st.equals("Half Day", ignoreCase = true) -> {
+                                                cellBgColor = Color(0xFF0284C7).copy(alpha = 0.18f)
+                                                cellTextColor = Color(0xFF0284C7)
+                                            }
+                                            else -> {
+                                                cellBgColor = Color(0xFF34C759).copy(alpha = 0.2f)
+                                                cellTextColor = Color(0xFF34C759)
+                                            }
+                                        }
                                     }
                                     cellRec != null -> {
                                         if (cellRec.isLate) {
@@ -330,6 +407,7 @@ fun CalendarComposeScreen(
         val holidayKey = keyFormat.format(selectedDay.time)
         val holidayName = holidayMap[holidayKey]
 
+        val selSelfie = selfieAttendanceMap[holidayKey]
         val selRec = records.find { it.date == selDateStr }
         val isSelOff = isWeeklyOff(selectedDay)
 
@@ -353,9 +431,30 @@ fun CalendarComposeScreen(
                     InfoRow(iconText = "🗓", title = "Weekly Off", subtitle = "Tuesday Off", tintColor = Color(0xFF007AFF))
                 } else if (holidayName != null) {
                     InfoRow(iconText = "🎉", title = "Holiday", subtitle = holidayName, tintColor = Color(0xFFFF9500))
+                } else if (selSelfie != null) {
+                    val st = selSelfie["status"] ?: "Present"
+                    val checkIn = selSelfie["checkIn"] ?: ""
+                    val checkOut = selSelfie["checkOut"] ?: ""
+                    val statusColor = when {
+                        st.equals("Absent", ignoreCase = true) || st.equals("LOP", ignoreCase = true) -> Color(0xFFFF3B30)
+                        st.equals("Late", ignoreCase = true) -> Color(0xFFFF9500)
+                        st.equals("Half Day", ignoreCase = true) -> Color(0xFF0284C7)
+                        else -> Color(0xFF34C759)
+                    }
+                    if (checkIn.isNotBlank()) {
+                        InfoRow(iconText = "🕒", title = "Check-In", subtitle = checkIn, tintColor = Color(0xFF34C759))
+                    }
+                    if (checkOut.isNotBlank()) {
+                        InfoRow(iconText = "🕔", title = "Check-Out", subtitle = checkOut, tintColor = Color(0xFF007AFF))
+                    }
+                    InfoRow(
+                        iconText = if (st.equals("Present", ignoreCase = true)) "✅" else "⏰",
+                        title = "Status",
+                        subtitle = st,
+                        tintColor = statusColor
+                    )
                 } else if (selRec != null) {
                     val statusColor = if (selRec.isLate) Color(0xFFFF9500) else Color(0xFF34C759)
-                    val statusText = if (selRec.isLate) "Late" else "Present"
                     InfoRow(iconText = "🕒", title = "Punch-In", subtitle = selRec.punchInTime, tintColor = Color(0xFF34C759))
                     InfoRow(
                         iconText = if (selRec.isLate) "⏰" else "✅",

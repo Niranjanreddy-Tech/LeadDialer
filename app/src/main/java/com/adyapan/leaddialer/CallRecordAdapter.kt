@@ -8,7 +8,9 @@ import androidx.recyclerview.widget.RecyclerView
 import java.text.SimpleDateFormat
 import java.util.*
 
-class CallRecordAdapter :
+class CallRecordAdapter(
+    private val onCallClick: (CallRecord) -> Unit = {}
+) :
     RecyclerView.Adapter<RecyclerView.ViewHolder>() {
 
     private val items =
@@ -214,6 +216,11 @@ class CallRecordAdapter :
                 R.id.tvNote
             )
 
+        private val btnCallRecord =
+            view.findViewById<View>(
+                R.id.btnCallRecord
+            )
+
         private val timeFormat =
             SimpleDateFormat(
                 "hh:mm a",
@@ -269,6 +276,10 @@ class CallRecordAdapter :
             } else {
                 tvNote.visibility = android.view.View.GONE
             }
+
+            // Click anywhere on row or call button to dial the number
+            btnCallRecord.setOnClickListener { onCallClick(record) }
+            itemView.setOnClickListener { onCallClick(record) }
         }
     }
 }
