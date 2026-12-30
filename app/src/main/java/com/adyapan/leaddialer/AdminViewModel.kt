@@ -1120,8 +1120,19 @@ class AdminViewModel : ViewModel() {
                     }
                 }
                 jobs.awaitAll()
+                // Load individual weekly off days per employee (defaults to Tuesday if unset)
+                val weeklyOffMap = mutableMapOf<String, Set<Int>>()
+                try {
+                    val userSnap = db.collection("users").get().await()
+                    for (doc in userSnap.documents) {
+                        weeklyOffMap[doc.id] = WeeklyOffManager.daysFromDocument(doc)
+                    }
+                } catch (e: Exception) {
+                    Log.w("AdminVM", "Failed to load weeklyOffDays map: ${e.message}")
+                }
+
                 // Calculate calendar days in the month (excluding future days if in current month)
-                val calendarDays = mutableListOf<Pair<String, Boolean>>() // Pair(dateStr, isTuesday)
+                val calendarDays = mutableListOf<Pair<String, Int>>() // Pair(dateStr, dayOfWeek)
                 val calRun = Calendar.getInstance().apply { time = monthDate }
                 val maxDay = if (calRun.get(Calendar.YEAR) == Calendar.getInstance().get(Calendar.YEAR) &&
                                  calRun.get(Calendar.MONTH) == Calendar.getInstance().get(Calendar.MONTH)) {
@@ -1134,8 +1145,7 @@ class AdminViewModel : ViewModel() {
                 for (day in 1..maxDay) {
                     calRun.set(Calendar.DAY_OF_MONTH, day)
                     val dateStr = sdfDay.format(calRun.time)
-                    val isTuesday = calRun.get(Calendar.DAY_OF_WEEK) == Calendar.TUESDAY
-                    calendarDays.add(Pair(dateStr, isTuesday))
+                    calendarDays.add(Pair(dateStr, calRun.get(Calendar.DAY_OF_WEEK)))
                 }
 
                 // Build monthly report for each active employee
@@ -1143,15 +1153,16 @@ class AdminViewModel : ViewModel() {
                 for ((empUid, empName) in activeEmployees) {
                     val logs = attendMap[empUid] ?: emptyList()
                     val logDateMap = logs.associateBy { it.date }
+                    val empOffDays = weeklyOffMap[empUid] ?: WeeklyOffManager.DEFAULT_DAYS
 
                     val absents = mutableListOf<MonthlyRecord>()
                     val halfDays = mutableListOf<MonthlyRecord>()
 
-                    for ((dateStr, isTuesday) in calendarDays) {
+                    for ((dateStr, dayOfWeek) in calendarDays) {
                         val log = logDateMap[dateStr]
                         if (log == null) {
-                            // Missing attendance record -> Only mark Absent if it is NOT Tuesday (weekly holiday)
-                            if (!isTuesday) {
+                            // Missing attendance record -> Only mark Absent if it is NOT the employee's weekly off
+                            if (dayOfWeek !in empOffDays) {
                                 val (leaveApproved, leaveType) = hasApprovedLeave(empUid, dateStr)
                                 absents.add(
                                     MonthlyRecord(
