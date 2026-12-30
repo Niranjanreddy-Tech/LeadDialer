@@ -129,14 +129,16 @@ class EmployeeAttendanceActivity : AppCompatActivity() {
         lifecycleScope.launch {
             try {
                 val holidayMap = FirestoreSource.fetchHolidaysOnce()
+                val userDoc = FirebaseFirestore.getInstance().collection("users").document(uid).get().await()
+                val weeklyOffDays = WeeklyOffManager.daysFromDocument(userDoc)
 
-                // Calculate total working days in this month (excluding Tuesdays - weekly off, and Holidays)
+                // Calculate total working days in this month (excluding employee's weekly off and Holidays)
                 var totalWorkingDays = 0
                 val keyFmtTemp = SimpleDateFormat("yyyy-MM-dd", Locale.getDefault())
                 for (day in 1..maxDay) {
                     cal.set(year, month - 1, day)
                     val dateKey = keyFmtTemp.format(cal.time)
-                    val isWeeklyOff = cal.get(Calendar.DAY_OF_WEEK) == Calendar.TUESDAY
+                    val isWeeklyOff = WeeklyOffManager.isWeeklyOff(cal, weeklyOffDays)
                     val isHoliday = holidayMap.containsKey(dateKey)
                     if (!isWeeklyOff && !isHoliday) {
                         // Don't count future days
@@ -190,7 +192,7 @@ class EmployeeAttendanceActivity : AppCompatActivity() {
                     calendar.set(year, month - 1, day, 0, 0, 0)
                     val dateKey     = keyFmt.format(calendar.time)
                     val displayDate = dayFmt.format(calendar.time)
-                    val isWeeklyOff = calendar.get(Calendar.DAY_OF_WEEK) == Calendar.TUESDAY
+                    val isWeeklyOff = WeeklyOffManager.isWeeklyOff(calendar, weeklyOffDays)
                     val isHoliday   = holidayMap.containsKey(dateKey)
                     val isFuture    = calendar.after(now)
 

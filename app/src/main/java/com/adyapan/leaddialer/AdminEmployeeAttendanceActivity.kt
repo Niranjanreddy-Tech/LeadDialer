@@ -125,6 +125,8 @@ class AdminEmployeeAttendanceActivity : AppCompatActivity() {
         lifecycleScope.launch {
             try {
                 val holidayMap = FirestoreSource.fetchHolidaysOnce()
+                val userDoc = db.collection("users").document(uid).get().await()
+                val weeklyOffDays = WeeklyOffManager.daysFromDocument(userDoc)
                 val snap = db.collection("attendance").document(uid).collection("dates").get().await()
 
                 // ── Build record map WITHOUT heavy selfie strings (On-Demand Loading) ──
@@ -161,7 +163,7 @@ class AdminEmployeeAttendanceActivity : AppCompatActivity() {
                     cal.set(year, month, day, 0, 0, 0)
                     val dateKey     = keyFmt.format(cal.time)
                     val displayDate = dayFmt.format(cal.time)
-                    val isWeeklyOff = cal.get(Calendar.DAY_OF_WEEK) == Calendar.TUESDAY
+                    val isWeeklyOff = WeeklyOffManager.isWeeklyOff(cal, weeklyOffDays)
                     val isHoliday   = holidayMap.containsKey(dateKey)
                     val isFuture    = cal.after(now)
 

@@ -191,13 +191,25 @@ fun DashboardScreen(
 
     val uid = FirebaseAuth.getInstance().currentUser?.uid
 
-    val displayName = remember(uid) {
-        val email = FirebaseAuth.getInstance().currentUser?.email ?: "user@gmail.com"
-        val namePart = email.substringBefore("@")
-        val cleanName = namePart.replace(Regex("[^a-zA-Z]"), "").lowercase()
-            .replaceFirstChar { if (it.isLowerCase()) it.titlecase(Locale.getDefault()) else it.toString() }
-        if (cleanName.isNotEmpty()) cleanName else "User"
+    val fallbackDisplayName = remember(uid) {
+        val authName = FirebaseAuth.getInstance().currentUser?.displayName?.trim()
+        if (!authName.isNullOrBlank()) {
+            authName
+        } else {
+            val email = FirebaseAuth.getInstance().currentUser?.email ?: "user@gmail.com"
+            val namePart = email.substringBefore("@")
+            val cleanName = namePart.replace(Regex("[^a-zA-Z]"), "").lowercase()
+                .replaceFirstChar { if (it.isLowerCase()) it.titlecase(Locale.getDefault()) else it.toString() }
+            if (cleanName.isNotEmpty()) cleanName else "User"
+        }
     }
+
+    // Live profile name from Firestore so Profile edits reflect immediately on Dashboard
+    val userProfile by remember(uid) {
+        if (uid != null) FirestoreSource.userProfileFlow(uid)
+        else kotlinx.coroutines.flow.flowOf(null)
+    }.collectAsState(initial = null)
+    val displayName = userProfile?.name?.trim()?.takeIf { it.isNotBlank() } ?: fallbackDisplayName
 
     // Expected Sales & Admin Target (observed from ViewModel)
     val todayDateStr = remember { SimpleDateFormat("dd/MM/yyyy", Locale.getDefault()).format(Date()) }
@@ -246,30 +258,6 @@ fun DashboardScreen(
                 }
             }
         )
-    }
-
-    // Thought of the Day
-    var thoughtText by remember { mutableStateOf("Believe you can and you're halfway there.") }
-    var thoughtAuthor by remember { mutableStateOf("Theodore Roosevelt") }
-
-    // Fetch Thought of the Day ONCE on dashboard open (saves continuous document reads)
-    LaunchedEffect(uid) {
-        if (uid != null) {
-            try {
-                val doc = FirebaseFirestore.getInstance()
-                    .collection("settings")
-                    .document("thoughtOfTheDay")
-                    .get()
-                    .await()
-
-                if (doc != null && doc.exists()) {
-                    doc.getString("text")?.let { thoughtText = it }
-                    doc.getString("author")?.let { thoughtAuthor = it }
-                }
-            } catch (e: Exception) {
-                Log.w("DashboardFragment", "Failed to fetch thought of day: ${e.message}")
-            }
-        }
     }
 
     // Scroll state
@@ -696,67 +684,7 @@ fun DashboardScreen(
 
             }
 
-            // ── THOUGHT OF THE DAY ──────────────────────────────────
-            if (thoughtText.isNotEmpty()) {
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(start = 20.dp, end = 20.dp, top = 24.dp, bottom = 12.dp),
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    Box(
-                        modifier = Modifier
-                            .width(4.dp)
-                            .height(18.dp)
-                            .clip(RoundedCornerShape(2.dp))
-                            .background(Color(0xFFFF5100))
-                    )
-                    Spacer(modifier = Modifier.width(8.dp))
-                    Text(
-                        text = "Thought of the Day",
-                        color = Color.Black,
-                        fontSize = 18.sp,
-                        fontFamily = PoppinsFamily,
-                        fontWeight = FontWeight.ExtraBold,
-                        letterSpacing = (-0.3).sp
-                    )
-                }
-
-                Box(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(start = 16.dp, end = 16.dp, bottom = 32.dp)
-                        .cleanCardEffect(isClickable = false)
-                        .border(1.dp, Color(0xFFFF7A00).copy(alpha = 0.1f), RoundedCornerShape(16.dp))
-                ) {
-                    Column(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(20.dp)
-                    ) {
-                        Text(text = "💡", fontSize = 28.sp)
-                        Spacer(modifier = Modifier.height(10.dp))
-                        Text(
-                            text = "\"$thoughtText\"",
-                            color = Color.Black,
-                            fontSize = 14.sp,
-                            fontFamily = PoppinsFamily,
-                            fontWeight = FontWeight.Medium,
-                            lineHeight = 21.sp
-                        )
-                        Spacer(modifier = Modifier.height(10.dp))
-                        Text(
-                            text = "— $thoughtAuthor",
-                            color = Color(0xFFFF7A00),
-                            fontSize = 12.sp,
-                            fontFamily = PoppinsFamily,
-                            fontWeight = FontWeight.Bold
-                        )
-                    }
-                }
-            } else {
-                Spacer(modifier = Modifier.height(32.dp))
-            }
+            Spacer(modifier = Modifier.height(32.dp))
         }
     }
 

@@ -70,10 +70,6 @@ class AdminPanelActivity : AppCompatActivity() {
             drawerLayout?.openDrawer(GravityCompat.START)
         }
 
-        findViewById<android.view.View>(R.id.btnThoughtOfDay)?.setOnClickListener {
-            showThoughtOfDayDialog()
-        }
-
         // Admin logout moved to navAdminLogout in the drawer navigation menu
 
         // ── FAB: upload leads (only on Employees tab) ─────────────────
@@ -133,11 +129,6 @@ class AdminPanelActivity : AppCompatActivity() {
         }
 
         viewModel.loadAllEmployeeData()
-
-        // ── Thought of the Day button (TextView pill in header) ────────
-        findViewById<TextView>(R.id.btnThoughtOfDay).setOnClickListener {
-            showThoughtOfDayDialog()
-        }
     }
 
     private fun loadFragment(fragment: Fragment, title: String) {
@@ -249,68 +240,6 @@ class AdminPanelActivity : AppCompatActivity() {
         }
     }
 
-    // ── Thought of the Day Editor ─────────────────────────────────────────────
-    internal fun showThoughtOfDayDialog() {
-        val dialogView = LayoutInflater.from(this).inflate(R.layout.dialog_thought_of_day, null)
-        val etThought  = dialogView.findViewById<EditText>(R.id.etThought)
-        val etAuthor   = dialogView.findViewById<EditText>(R.id.etThoughtAuthor)
-        val tvCurrent  = dialogView.findViewById<TextView>(R.id.tvCurrentThought)
-
-        // Load current thought
-        FirebaseFirestore.getInstance()
-            .collection("settings")
-            .document("thoughtOfTheDay")
-            .get()
-            .addOnSuccessListener { doc ->
-                if (doc.exists()) {
-                    val current = doc.getString("text") ?: ""
-                    val author  = doc.getString("author") ?: ""
-                    tvCurrent.text = "Current: \"$current\" — $author"
-                    tvCurrent.visibility = android.view.View.VISIBLE
-                    etThought.setText(current)
-                    etAuthor.setText(author)
-                }
-            }
-
-        AlertDialog.Builder(this)
-            .setView(dialogView)
-            .setCancelable(true)
-            .create()
-            .also { dialog ->
-                dialog.window?.setBackgroundDrawableResource(android.R.color.transparent)
-                dialogView.findViewById<Button>(R.id.btnPublishThought).setOnClickListener {
-                    val text   = etThought.text.toString().trim()
-                    val author = etAuthor.text.toString().trim().ifBlank { "Adyapan Team" }
-
-                    if (text.isBlank()) {
-                        etThought.error = "Please enter a thought"
-                        return@setOnClickListener
-                    }
-
-                    val updateMap = hashMapOf<String, Any>(
-                        "text" to text,
-                        "author" to author,
-                        "updatedAt" to com.google.firebase.firestore.FieldValue.serverTimestamp()
-                    )
-                    FirebaseFirestore.getInstance()
-                        .collection("settings")
-                        .document("thoughtOfTheDay")
-                        .set(updateMap)
-                        .addOnSuccessListener {
-                            Toast.makeText(this, "Thought published to all employees!", Toast.LENGTH_SHORT).show()
-                            dialog.dismiss()
-                        }
-                        .addOnFailureListener {
-                            Toast.makeText(this, "Failed: ${it.message}", Toast.LENGTH_SHORT).show()
-                        }
-                }
-                dialogView.findViewById<Button>(R.id.btnCancelThought).setOnClickListener {
-                    dialog.dismiss()
-                }
-                dialog.show()
-            }
-    }
-
     @Suppress("OVERRIDE_DEPRECATION")
     override fun onBackPressed() {
         val drawerLayout = findViewById<DrawerLayout>(R.id.adminDrawerLayout)
@@ -359,8 +288,7 @@ class AdminComposeFragment : Fragment() {
                     when (screenType) {
                         "dashboard" -> AdminDashboardScreen(
                             viewModel = viewModel,
-                            onUploadLeadsClick = { activityInstance.filePickerLauncher.launch("*/*") },
-                            onPublishThoughtClick = { activityInstance.showThoughtOfDayDialog() }
+                            onUploadLeadsClick = { activityInstance.filePickerLauncher.launch("*/*") }
                         )
                         "documents" -> DocumentsScreen()
                         "recruitment" -> AdminRecruitmentScreen()

@@ -97,9 +97,25 @@ fun CalendarComposeScreen(
         holidayMap = FirestoreSource.fetchHolidaysOnce()
     }
 
-    // Real-time selfie attendance from attendance/{uid}/dates/{yyyy-MM-dd}
+    // Real-time selfie attendance & individual weekly off days
     val uid = remember { FirebaseAuth.getInstance().currentUser?.uid }
     var selfieAttendanceMap by remember { mutableStateOf(emptyMap<String, Map<String, String>>()) }
+    var weeklyOffDays by remember { mutableStateOf(WeeklyOffManager.DEFAULT_DAYS) }
+
+    DisposableEffect(uid) {
+        if (uid == null) {
+            onDispose {}
+        } else {
+            val reg = com.google.firebase.firestore.FirebaseFirestore.getInstance()
+                .collection("users").document(uid)
+                .addSnapshotListener { snap, _ ->
+                    if (snap != null && snap.exists()) {
+                        weeklyOffDays = WeeklyOffManager.daysFromDocument(snap)
+                    }
+                }
+            onDispose { reg.remove() }
+        }
+    }
 
     DisposableEffect(uid) {
         if (uid == null) {
@@ -161,7 +177,7 @@ fun CalendarComposeScreen(
     val punchInText = if (punchInDisplay != null) "Punch-In:\n$punchInDisplay" else "No Punch-In Today"
 
     fun isWeeklyOff(cal: Calendar): Boolean {
-        return cal.get(Calendar.DAY_OF_WEEK) == Calendar.TUESDAY
+        return WeeklyOffManager.isWeeklyOff(cal, weeklyOffDays)
     }
 
     Column(
@@ -428,7 +444,7 @@ fun CalendarComposeScreen(
                 HorizontalDivider(color = Color(0xFFE5E5EA), thickness = 0.5.dp)
 
                 if (isSelOff) {
-                    InfoRow(iconText = "🗓", title = "Weekly Off", subtitle = "Tuesday Off", tintColor = Color(0xFF007AFF))
+                    InfoRow(iconText = "🗓", title = "Weekly Off", subtitle = WeeklyOffManager.formatLabel(weeklyOffDays), tintColor = Color(0xFF007AFF))
                 } else if (holidayName != null) {
                     InfoRow(iconText = "🎉", title = "Holiday", subtitle = holidayName, tintColor = Color(0xFFFF9500))
                 } else if (selSelfie != null) {
@@ -637,4 +653,4 @@ fun deduplicateCalendarRecords(records: List<CallRecord>): List<CallRecord> {
     }
     return map.values.toList()
 }
-
+

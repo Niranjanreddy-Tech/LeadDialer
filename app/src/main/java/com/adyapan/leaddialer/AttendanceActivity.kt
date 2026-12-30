@@ -74,6 +74,7 @@ class AttendanceActivity : AppCompatActivity() {
         set(Calendar.MINUTE, 0); set(Calendar.SECOND, 0); set(Calendar.MILLISECOND, 0)
     }
     private var userDesignation = ""
+    private var weeklyOffDays: Set<Int> = WeeklyOffManager.DEFAULT_DAYS
 
     // Map of "yyyy-MM-dd" → attendance status
     private val attendanceMap = mutableMapOf<String, String>() // status: Present/Late/Absent
@@ -212,11 +213,12 @@ class AttendanceActivity : AppCompatActivity() {
     private fun loadUserData() {
         val uid = FirebaseAuth.getInstance().currentUser?.uid ?: return
 
-        // Designation & Work Location
+        // Designation, Work Location & Individual Weekly Off
         FirebaseFirestore.getInstance().collection("users").document(uid).get()
             .addOnSuccessListener { doc ->
                 userDesignation  = doc.getString("designation")  ?: ""
                 userWorkLocation = doc.getString("workLocation") ?: ""
+                weeklyOffDays    = WeeklyOffManager.daysFromDocument(doc)
                 renderCalendar()
             }
 
@@ -270,9 +272,9 @@ class AttendanceActivity : AppCompatActivity() {
             }
     }
 
-    // ── Role-based weekly off ─────────────────────────────────────────────
+    // ── Individual weekly off (defaults to Tuesday if unset) ─────────────
     private fun isWeeklyOff(cal: Calendar): Boolean {
-        return cal.get(Calendar.DAY_OF_WEEK) == Calendar.TUESDAY
+        return WeeklyOffManager.isWeeklyOff(cal, weeklyOffDays)
     }
 
     // ── Day header row (Sun Mon … Sat) ───────────────────────────────────

@@ -1,6 +1,7 @@
 package com.adyapan.leaddialer
 
 import android.content.Intent
+import android.net.Uri
 import android.app.DatePickerDialog
 import android.app.Dialog
 import android.os.Bundle
@@ -17,7 +18,9 @@ import android.widget.ProgressBar
 import android.widget.Spinner
 import android.widget.TextView
 import android.widget.Toast
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.appcompat.app.AlertDialog
+import androidx.core.content.FileProvider
 import androidx.fragment.app.Fragment
 import androidx.lifecycle.ViewModelProvider
 import androidx.lifecycle.lifecycleScope
@@ -31,10 +34,14 @@ import com.google.firebase.auth.FirebaseAuth
 import com.google.firebase.firestore.FirebaseFirestore
 import com.google.firebase.firestore.ListenerRegistration
 import com.google.firebase.firestore.Query
+import com.google.firebase.firestore.SetOptions
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.firstOrNull
 import kotlinx.coroutines.flow.collect
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.tasks.await
+import kotlinx.coroutines.withContext
+import java.io.File
 import java.text.SimpleDateFormat
 import java.util.*
 class AdminEmployeesFragment : Fragment() {
@@ -50,6 +57,12 @@ class AdminEmployeesFragment : Fragment() {
     private lateinit var etSearch       : EditText
 
     private var allSummaries: List<EmployeeSummary> = emptyList()
+
+    private val csvImportLauncher = registerForActivityResult(
+        ActivityResultContracts.GetContent()
+    ) { uri: Uri? ->
+        if (uri != null) importEmployeesCsv(uri)
+    }
 
     override fun onCreateView(
         inflater: LayoutInflater, container: ViewGroup?, savedInstanceState: Bundle?
@@ -68,6 +81,14 @@ class AdminEmployeesFragment : Fragment() {
         val tvManageTlsAdmin = view.findViewById<TextView>(R.id.tvManageTlsAdmin)
         tvManageTlsAdmin.setOnClickListener {
             showManageTlsDialog()
+        }
+
+        view.findViewById<TextView>(R.id.btnExportEmployeesCsv)?.setOnClickListener {
+            exportEmployeesCsv()
+        }
+
+        view.findViewById<TextView>(R.id.btnImportEmployeesCsv)?.setOnClickListener {
+            csvImportLauncher.launch("*/*")
         }
 
         adapter = AdminEmployeeAdapter(
@@ -146,8 +167,6 @@ class AdminEmployeesFragment : Fragment() {
             tvTotalConn.text  = summaries.sumOf { it.connected }.toString()
         }
 
-
-
         // Observe Live Employee Statuses
         lifecycleScope.launch {
             FirestoreSource.observeAllEmployeeStatuses().collect { statusList ->
@@ -156,6 +175,175 @@ class AdminEmployeesFragment : Fragment() {
                     uid to map
                 }
                 adapter.setStatusMap(statusMap)
+            }
+        }
+    }
+
+    private fun csvEscape(value: String): String {
+        val cleaned = value.replace("\r", " ").replace("\n", " ")
+        return if (cleaned.contains(",") || cleaned.contains("\"")) {
+            "\"" + cleaned.replace("\"", "\"\"") + "\""
+        } else cleaned
+    }
+
+    private fun parseCsvLine(line: String): List<String> {
+        val result = mutableListOf<String>()
+        val sb = StringBuilder()
+        var inQuotes = false
+        var i = 0
+        while (i < line.length) {
+            val ch = line[i]
+            when {
+                ch == '"' && inQuotes && i + 1 < line.length && line[i + 1] == '"' -> {
+                    sb.append('"')
+                    i++
+                }
+                ch == '"' -> inQuotes = !inQuotes
+                ch == ',' && !inQuotes -> {
+                    result.add(sb.toString().trim())
+                    sb.clear()
+                }
+                else -> sb.append(ch)
+            }
+            i++
+        }
+        result.add(sb.toString().trim())
+        return result
+    }
+
+    private fun exportEmployeesCsv() {
+        val ctx = context ?: return
+        lifecycleScope.launch {
+            try {
+                progress.visibility = View.VISIBLE
+                val csvFile = withContext(Dispatchers.IO) {
+                    val snap = FirebaseFirestore.getInstance().collection("users").get().await()
+                    val sb = StringBuilder()
+                    sb.appendLine("uid,email,name,department,designation,workLocation,weeklyOffDays")
+                    for (doc in snap.documents.sortedBy { (it.getString("name") ?: "").lowercase() }) {
+                        val uid = doc.id
+                        val email = doc.getString("email") ?: ""
+                        val name = doc.getString("name") ?: doc.getString("displayName") ?: ""
+                        val dept = doc.getString("department") ?: ""
+                        val desig = doc.getString("designation") ?: ""
+                        val loc = doc.getString("workLocation") ?: ""
+                        val offLabel = WeeklyOffManager.formatLabel(WeeklyOffManager.daysFromDocument(doc))
+                        sb.appendLine(
+                            listOf(uid, email, name, dept, desig, loc, offLabel)
+                                .joinToString(",") { csvEscape(it) }
+                        )
+                    }
+                    val outFile = File(ctx.cacheDir, "employees_departments_weeklyoff.csv")
+                    outFile.writeText(sb.toString(), Charsets.UTF_8)
+                    outFile
+                }
+                progress.visibility = View.GONE
+
+                val uri = FileProvider.getUriForFile(ctx, "${ctx.packageName}.provider", csvFile)
+                val shareIntent = Intent(Intent.ACTION_SEND).apply {
+                    type = "text/csv"
+                    putExtra(Intent.EXTRA_STREAM, uri)
+                    putExtra(Intent.EXTRA_SUBJECT, "Adyapan Employees — Department & Weekly Off")
+                    addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+                }
+                startActivity(Intent.createChooser(shareIntent, "Share Employees CSV"))
+            } catch (e: Exception) {
+                progress.visibility = View.GONE
+                Toast.makeText(ctx, "Export failed: ${e.message}", Toast.LENGTH_LONG).show()
+            }
+        }
+    }
+
+    private fun importEmployeesCsv(uri: Uri) {
+        val ctx = context ?: return
+        lifecycleScope.launch {
+            try {
+                progress.visibility = View.VISIBLE
+                val summary = withContext(Dispatchers.IO) {
+                    val raw = ctx.contentResolver.openInputStream(uri)
+                        ?.bufferedReader(Charsets.UTF_8)
+                        ?.use { it.readText() }
+                        ?.removePrefix("\uFEFF")
+                        ?: throw IllegalStateException("Could not read CSV file")
+
+                    val lines = raw.lineSequence().map { it.trimEnd('\r') }.filter { it.isNotBlank() }.toList()
+                    if (lines.size < 2) throw IllegalStateException("CSV has no data rows")
+
+                    val headers = parseCsvLine(lines.first()).map { it.lowercase(Locale.US) }
+                    val uidIdx = headers.indexOfFirst { it == "uid" }
+                    val emailIdx = headers.indexOfFirst { it == "email" }
+                    val deptIdx = headers.indexOfFirst { it == "department" || it == "team" }
+                    val offIdx = headers.indexOfFirst { it == "weeklyoffdays" || it == "weeklyoff" || it == "weekoff" }
+
+                    if (uidIdx == -1 && emailIdx == -1) {
+                        throw IllegalStateException("CSV must contain 'uid' or 'email' column")
+                    }
+
+                    val db = FirebaseFirestore.getInstance()
+                    val usersSnap = db.collection("users").get().await()
+                    val emailToUid = mutableMapOf<String, String>()
+                    for (doc in usersSnap.documents) {
+                        val e = (doc.getString("email") ?: "").trim().lowercase(Locale.US)
+                        if (e.isNotEmpty()) emailToUid[e] = doc.id
+                    }
+
+                    var updated = 0
+                    var skipped = 0
+                    var batch = db.batch()
+                    var ops = 0
+
+                    for (line in lines.drop(1)) {
+                        val cols = parseCsvLine(line)
+                        val rawUid = if (uidIdx in cols.indices) cols[uidIdx].trim() else ""
+                        val rawEmail = if (emailIdx in cols.indices) cols[emailIdx].trim().lowercase(Locale.US) else ""
+                        val targetUid = rawUid.ifBlank { emailToUid[rawEmail] ?: "" }
+                        if (targetUid.isBlank()) {
+                            skipped++
+                            continue
+                        }
+
+                        val updates = hashMapOf<String, Any>()
+                        if (deptIdx in cols.indices) {
+                            val dept = cols[deptIdx].trim()
+                            if (dept.isNotEmpty()) updates["department"] = dept
+                        }
+                        if (offIdx in cols.indices) {
+                            val rawOff = cols[offIdx].trim()
+                            if (rawOff.isNotEmpty()) {
+                                val days = WeeklyOffManager.parseDays(rawOff)
+                                updates["weeklyOffDays"] = WeeklyOffManager.formatDays(days)
+                            }
+                        }
+
+                        if (updates.isEmpty()) {
+                            skipped++
+                            continue
+                        }
+
+                        batch.set(db.collection("users").document(targetUid), updates, SetOptions.merge())
+                        ops++
+                        updated++
+                        if (ops >= 400) {
+                            batch.commit().await()
+                            batch = db.batch()
+                            ops = 0
+                        }
+                    }
+
+                    if (ops > 0) batch.commit().await()
+                    Pair(updated, skipped)
+                }
+
+                progress.visibility = View.GONE
+                Toast.makeText(
+                    ctx,
+                    "Updated ${summary.first} employees (skipped ${summary.second})",
+                    Toast.LENGTH_LONG
+                ).show()
+                viewModel.loadAllEmployeeData()
+            } catch (e: Exception) {
+                progress.visibility = View.GONE
+                Toast.makeText(ctx, "Import failed: ${e.message}", Toast.LENGTH_LONG).show()
             }
         }
     }

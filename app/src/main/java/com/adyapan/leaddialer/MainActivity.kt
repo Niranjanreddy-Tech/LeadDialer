@@ -305,6 +305,19 @@ class MainActivity : AppCompatActivity(),
                 drawerLayout.closeDrawer(androidx.core.view.GravityCompat.START)
                 loadFragment(ProfileFragment(), "Profile")
             }
+
+            // Keep Drawer header name synced live with Firestore Profile edits
+            val drawerUid = currentUser?.uid
+            if (drawerUid != null) {
+                lifecycleScope.launch {
+                    FirestoreSource.userProfileFlow(drawerUid).collect { profile ->
+                        val updatedName = profile?.name?.trim()?.takeIf { it.isNotBlank() } ?: return@collect
+                        tvUserName?.text = updatedName
+                        val updInitial = updatedName.firstOrNull()?.uppercaseChar()?.toString() ?: "E"
+                        tvAvatarInitial?.text = updInitial
+                    }
+                }
+            }
         }
 
         val tvPrivacyPolicy = findViewById<TextView>(R.id.tvDrawerPrivacyPolicy)

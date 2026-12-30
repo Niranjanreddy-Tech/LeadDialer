@@ -38,8 +38,7 @@ import kotlinx.coroutines.launch
 @Composable
 fun AdminDashboardScreen(
     viewModel: AdminViewModel,
-    onUploadLeadsClick: () -> Unit,
-    onPublishThoughtClick: () -> Unit
+    onUploadLeadsClick: () -> Unit
 ) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
@@ -51,7 +50,6 @@ fun AdminDashboardScreen(
 
     val employees by viewModel.employees.observeAsState(emptyList())
     val todayAttendance by viewModel.todayAttendance.observeAsState(emptyMap())
-    val leaveRequests by FirestoreSource.leaveRequestsFlow().collectAsState(initial = emptyList())
     val tlList by viewModel.tlList.observeAsState(emptyList())
     val todayStats by viewModel.todayStats.observeAsState(emptyMap())
     val employeeStatuses by FirestoreSource.observeAllEmployeeStatuses().collectAsState(initial = emptyList())
@@ -63,15 +61,10 @@ fun AdminDashboardScreen(
     }
     val attendanceRate = if (totalEmployees > 0) (presentCount * 100 / totalEmployees) else 0
     val totalConnected = todayStats.values.sumOf { it.callCount }
-    val pendingLeavesCount = remember(leaveRequests) { leaveRequests.count { it.status == "Pending" } }
 
     val totalSalesToday = todayStats.values.sumOf { it.salesCount }
     val totalTargetToday = employees.sumOf { it.adminTarget }
     val totalExpectedToday = employees.sumOf { it.expectedSales }
-
-    val pendingLeaves = remember(leaveRequests) {
-        leaveRequests.filter { it.status == "Pending" }.sortedByDescending { it.appliedAt }.take(3)
-    }
 
 
 
@@ -153,77 +146,16 @@ fun AdminDashboardScreen(
                     totalEmployees = totalEmployees,
                     attendanceRate = attendanceRate,
                     totalConnected = totalConnected,
-                    pendingLeaves = pendingLeavesCount
+                    totalSalesToday = totalSalesToday
                 )
             }
 
             // Quick Actions
             item {
                 QuickActionsCard(
-                    onPublishThoughtClick = onPublishThoughtClick,
                     onUploadLeadsClick = onUploadLeadsClick,
                     onBroadcastClick = { showBroadcastDialog = true },
                     onManageTlsClick = { showManageTls = true }
-                )
-            }
-
-
-
-            // Pending leaves
-            item {
-                PendingLeavesCard(
-                    pendingLeaves = pendingLeaves,
-                    onApprove = { leave ->
-                        scope.launch {
-                            val ok = FirestoreSource.updateLeaveStatus(leave.id, "Approved")
-                            if (ok) Toast.makeText(context, "Leave approved", Toast.LENGTH_SHORT).show()
-                        }
-                    },
-                    onReject = { leave ->
-                        val builder = android.app.AlertDialog.Builder(context)
-                        builder.setTitle("Reject Leave Request")
-                        builder.setMessage("Please enter the reason for rejection:")
-
-                        val input = android.widget.EditText(context).apply {
-                            hint = "Enter reason here..."
-                            // Add a little padding to the EditText
-                            setPadding(50, 30, 50, 30)
-                        }
-                        builder.setView(input)
-
-                        builder.setPositiveButton("Reject") { dialog, _ ->
-                            val reason = input.text.toString().trim()
-                            if (reason.isEmpty()) {
-                                Toast.makeText(context, "Rejection reason cannot be empty", Toast.LENGTH_SHORT).show()
-                                return@setPositiveButton
-                            }
-                            scope.launch {
-                                val ok = FirestoreSource.updateLeaveStatus(leave.id, "Rejected", reason)
-                                if (ok) {
-                                    Toast.makeText(context, "Leave rejected", Toast.LENGTH_SHORT).show()
-                                    if (leave.employeeEmail.isNotBlank()) {
-                                        try {
-                                            SheetsSync.sendLeaveStatusEmail(
-                                                empEmail  = leave.employeeEmail,
-                                                empName   = leave.employeeName,
-                                                leaveType = leave.leaveType,
-                                                fromDate  = leave.fromDate,
-                                                toDate    = leave.toDate,
-                                                newStatus = "Rejected (Reason: $reason)"
-                                            )
-                                        } catch (_: Exception) {}
-                                    }
-                                } else {
-                                    Toast.makeText(context, "Failed to update status", Toast.LENGTH_SHORT).show()
-                                }
-                            }
-                            dialog.dismiss()
-                        }
-                        builder.setNegativeButton("Cancel") { dialog, _ ->
-                            dialog.cancel()
-                        }
-                        builder.show()
-                    }
                 )
             }
 
@@ -320,7 +252,7 @@ fun TargetProgressCard(sales: Int, target: Int, expected: Int) {
 }
 
 @Composable
-fun StatsGrid(totalEmployees: Int, attendanceRate: Int, totalConnected: Int, pendingLeaves: Int) {
+fun StatsGrid(totalEmployees: Int, attendanceRate: Int, totalConnected: Int, totalSalesToday: Int) {
     Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
         Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
             Box(modifier = Modifier.weight(1f)) {
@@ -335,7 +267,7 @@ fun StatsGrid(totalEmployees: Int, attendanceRate: Int, totalConnected: Int, pen
                 StatCard(title = "Total Connected", value = totalConnected.toString(), subtitle = "Connected leads", color = Color(0xFFFF6A00), icon = Icons.Default.PhoneInTalk)
             }
             Box(modifier = Modifier.weight(1f)) {
-                StatCard(title = "Pending Leaves", value = pendingLeaves.toString(), subtitle = pendingLeaves.let { if (it > 0) "Awaiting response" else "All approved!" }, color = Color(0xFF8B5CF6), icon = Icons.Default.WatchLater)
+                StatCard(title = "Sales Today", value = totalSalesToday.toString(), subtitle = "Closed today", color = Color(0xFF8B5CF6), icon = Icons.Default.TrendingUp)
             }
         }
     }
@@ -392,7 +324,6 @@ fun StatCard(title: String, value: String, subtitle: String, color: Color, icon:
 
 @Composable
 fun QuickActionsCard(
-    onPublishThoughtClick: () -> Unit,
     onUploadLeadsClick: () -> Unit,
     onBroadcastClick: () -> Unit,
     onManageTlsClick: () -> Unit
@@ -417,9 +348,6 @@ fun QuickActionsCard(
                 horizontalArrangement = Arrangement.spacedBy(8.dp),
                 modifier = Modifier.fillMaxWidth()
             ) {
-                Box(modifier = Modifier.weight(1f)) {
-                    ActionTile(icon = Icons.Default.Lightbulb, label = "Publish\nThought", color = Color(0xFFFFB020), onClick = onPublishThoughtClick)
-                }
                 Box(modifier = Modifier.weight(1f)) {
                     ActionTile(icon = Icons.Default.FileUpload, label = "Upload\nLeads", color = Color(0xFF3B82F6), onClick = onUploadLeadsClick)
                 }

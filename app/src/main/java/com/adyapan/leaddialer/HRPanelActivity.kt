@@ -73,7 +73,6 @@ enum class HRScreen(val title: String, val icon: ImageVector) {
     Employees("Employees", Icons.Default.People),
     Recruitment("Recruitment", Icons.Default.Work),
     Attendance("Attendance", Icons.Default.DateRange),
-    Leaves("Leaves", Icons.Default.AccessTime),
     Documents("Documents", Icons.Default.Description),
     Announcements("Announcements", Icons.Default.Notifications),
     Settings("Settings", Icons.Default.Settings)
@@ -390,8 +389,7 @@ fun HRPortalMainLayout(
                 // Determine screen layout
                 when (selectedScreen) {
                     HRScreen.Dashboard -> DashboardScreen(
-                        viewModel = viewModel,
-                        onNavigateToLeaves = { onScreenSelected(HRScreen.Leaves) }
+                        viewModel = viewModel
                     )
                     HRScreen.CallHistory -> {
                         // Rendered via Fragment overlay (visibility of ComposeView is set to GONE)
@@ -411,18 +409,6 @@ fun HRPortalMainLayout(
                             }
                         )
                     }
-                    HRScreen.Leaves -> {
-                        Box(
-                            modifier = Modifier.fillMaxSize(),
-                            contentAlignment = Alignment.Center
-                        ) {
-                            Text(
-                                text = "Leaves view has been removed.",
-                                color = Color(0xFF7F8C8D),
-                                fontSize = 14.sp
-                            )
-                        }
-                    }
                     HRScreen.Documents -> DocumentsScreen()
                     HRScreen.Announcements -> AnnouncementsScreen()
                     HRScreen.Settings -> HRSettingsScreen()
@@ -435,20 +421,17 @@ fun HRPortalMainLayout(
 // ── 1. DASHBOARD SCREEN ──
 @Composable
 fun DashboardScreen(
-    viewModel: AdminViewModel,
-    onNavigateToLeaves: () -> Unit = {}
+    viewModel: AdminViewModel
 ) {
     val context = LocalContext.current
     val employees by viewModel.employees.observeAsState(emptyList())
     val userProfiles by viewModel.userProfiles.observeAsState(emptyList())
     val todayAttendance by viewModel.todayAttendance.observeAsState(emptyMap())
-    val leaveRequests by FirestoreSource.leaveRequestsFlow().collectAsState(initial = emptyList())
 
     var showNotificationsDialog by remember { mutableStateOf(false) }
     if (showNotificationsDialog) {
         NotificationsDialog(onDismiss = { showNotificationsDialog = false })
     }
-    val pendingLeavesCount = remember(leaveRequests) { leaveRequests.count { it.status == "Pending" } }
 
     val totalEmployees = employees.size
     val presentCount = employees.count {
@@ -525,13 +508,6 @@ fun DashboardScreen(
     }
 
 
-
-    // Dynamic Pending Leaves (top 3)
-    val pendingLeaves = remember(leaveRequests) {
-        leaveRequests.filter { it.status == "Pending" }
-            .sortedByDescending { it.appliedAt }
-            .take(3)
-    }
 
     val bgGradient = remember {
         Brush.verticalGradient(
@@ -723,11 +699,11 @@ fun DashboardScreen(
                         modifier = Modifier.weight(1f)
                     )
                     DashboardCard(
-                        title = "Pending Leaves",
-                        count = pendingLeavesCount.toString(),
-                        subtitle = if (pendingLeavesCount > 0) "$pendingLeavesCount awaiting review ⌛" else "All caught up! ✅",
-                        icon = Icons.Default.WatchLater,
-                        color = Color(0xFF9B51E0),
+                        title = "Attendance Rate",
+                        count = "$attendanceRate%",
+                        subtitle = "Today's attendance 📊",
+                        icon = Icons.Default.DateRange,
+                        color = Color(0xFF007AFF),
                         modifier = Modifier.weight(1f)
                     )
                 }
@@ -736,14 +712,6 @@ fun DashboardScreen(
             item {
                 Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
                     DashboardCard(
-                        title = "Attendance Rate",
-                        count = "$attendanceRate%",
-                        subtitle = "Today's attendance 📊",
-                        icon = Icons.Default.DateRange,
-                        color = Color(0xFF007AFF),
-                        modifier = Modifier.weight(1f)
-                    )
-                    DashboardCard(
                         title = "Upcoming Birthdays",
                         count = upcomingBirthdaysCount.toString(),
                         subtitle = "Next 7 days 🎂",
@@ -751,131 +719,9 @@ fun DashboardScreen(
                         color = Color(0xFFE91E63),
                         modifier = Modifier.weight(1f)
                     )
+                    Spacer(modifier = Modifier.weight(1f))
                 }
             }
-
-            // Pending Leaves List (Full-Width Card)
-            item {
-                Box(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .cleanCardEffect(isClickable = false)
-                ) {
-                    Column(modifier = Modifier.padding(18.dp)) {
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.SpaceBetween,
-                            verticalAlignment = Alignment.CenterVertically
-                        ) {
-                            Row(verticalAlignment = Alignment.CenterVertically) {
-                                Text("⏰", fontSize = 16.sp)
-                                Spacer(modifier = Modifier.width(6.dp))
-                                Text(
-                                    text = "Pending Leaves",
-                                    fontSize = 14.sp,
-                                    fontFamily = PoppinsFamily,
-                                    fontWeight = FontWeight.Bold,
-                                    color = Color(0xFF0F172A)
-                                )
-                            }
-                            Text(
-                                text = "View all",
-                                fontSize = 12.sp,
-                                fontFamily = PoppinsFamily,
-                                color = Color(0xFFFF6A00),
-                                fontWeight = FontWeight.Bold,
-                                modifier = Modifier.clickable {
-                                    onNavigateToLeaves()
-                                }
-                            )
-                        }
-                        Spacer(modifier = Modifier.height(16.dp))
-                        if (pendingLeaves.isEmpty()) {
-                            Box(
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .padding(vertical = 12.dp),
-                                contentAlignment = Alignment.Center
-                            ) {
-                                Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                                    Text("🎉", fontSize = 32.sp)
-                                    Spacer(modifier = Modifier.height(6.dp))
-                                    Text(
-                                        text = "All caught up! No pending leaves.",
-                                        fontSize = 12.sp,
-                                        fontFamily = PoppinsFamily,
-                                        color = Color(0xFF64748B),
-                                        textAlign = TextAlign.Center
-                                    )
-                                }
-                            }
-                        } else {
-                            Column(
-                                verticalArrangement = Arrangement.spacedBy(10.dp)
-                            ) {
-                                pendingLeaves.forEach { leave ->
-                                    val initials = leave.employeeName.take(1).uppercase()
-                                    Row(
-                                        verticalAlignment = Alignment.CenterVertically,
-                                        modifier = Modifier
-                                            .fillMaxWidth()
-                                            .clip(RoundedCornerShape(12.dp))
-                                            .background(Color(0xFFF8FAFC))
-                                            .padding(10.dp)
-                                    ) {
-                                        Box(
-                                            modifier = Modifier
-                                                .size(36.dp)
-                                                .clip(CircleShape)
-                                                .background(Color(0xFFFFE6D5)),
-                                            contentAlignment = Alignment.Center
-                                        ) {
-                                            Text(
-                                                text = initials,
-                                                color = Color(0xFFFF6A00),
-                                                fontWeight = FontWeight.Bold,
-                                                fontSize = 14.sp,
-                                                fontFamily = PoppinsFamily
-                                            )
-                                        }
-                                        Spacer(modifier = Modifier.width(12.dp))
-                                        Column(modifier = Modifier.weight(1f)) {
-                                            Text(
-                                                text = leave.employeeName,
-                                                fontSize = 13.sp,
-                                                fontFamily = PoppinsFamily,
-                                                fontWeight = FontWeight.Bold,
-                                                color = Color(0xFF0F172A)
-                                            )
-                                            Text(
-                                                text = "${leave.leaveType} · ${leave.fromDate} to ${leave.toDate}",
-                                                fontSize = 11.sp,
-                                                fontFamily = PoppinsFamily,
-                                                color = Color(0xFF64748B)
-                                            )
-                                        }
-                                        Box(
-                                            modifier = Modifier
-                                                .clip(RoundedCornerShape(20.dp))
-                                                .background(Color(0xFFFEF3C7))
-                                                .padding(horizontal = 8.dp, vertical = 4.dp)
-                                        ) {
-                                            Text(
-                                                text = "Pending",
-                                                fontSize = 10.sp,
-                                                fontFamily = PoppinsFamily,
-                                                fontWeight = FontWeight.Bold,
-                                                color = Color(0xFFD97706)
-                                            )
-                                        }
-                                    }
-                                }
-                            }
-                        }
-                    }
-                }
-            }
-
 
             item { Spacer(modifier = Modifier.height(16.dp)) }
         }
