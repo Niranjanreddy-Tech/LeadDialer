@@ -1158,6 +1158,13 @@ class AttendanceActivity : AppCompatActivity() {
                 attendanceMap[date] = statusVal
                 checkInTimeMap[date] = time
                 renderCalendar()
+                NewYearCelebrationDialog.showIfActive(
+                    activity = this,
+                    employeeName = empName,
+                    attendanceStatus = statusVal,
+                    checkInTime = time,
+                    secureDate = secureDate
+                )
             }
             .addOnFailureListener {
                 btn.isEnabled  = true   // re-enable so user can retry
