@@ -54,6 +54,7 @@ class AttendanceActivity : AppCompatActivity() {
 
     private var lat = 0.0
     private var lng = 0.0
+    private var lastAccuracyMeters = 0
 
     private val office1Name = "Main Office"
     private val office1Lat  = 17.405616940380334
@@ -63,13 +64,20 @@ class AttendanceActivity : AppCompatActivity() {
     private val office2Lat  = 17.421879
     private val office2Lng  = 78.384632
 
-    private val allowedRadius = 100 // meters
+    private val allowedRadius = 100 // base meters
+    private val maxAccuracyBuffer = 50 // extra tolerance for indoor GPS accuracy
+    private val maxAcceptableAccuracy = 250f // reject wildly inaccurate cell fixes
     private var userWorkLocation = ""
+    private var userDisplayName = ""
+    private var userProfileLoaded = false
+    private var lastReceivedLocation: Location? = null
+    private var locationCts: com.google.android.gms.tasks.CancellationTokenSource? = null
+    private var locationTimeoutJob: kotlinx.coroutines.Job? = null
 
     private var isCheckedIn = false
 
     // Calendar state
-    private var calendarMonth = Calendar.getInstance().apply {
+    private var calendarMonth = istCalendar().apply {
         set(Calendar.DAY_OF_MONTH, 1); set(Calendar.HOUR_OF_DAY, 0)
         set(Calendar.MINUTE, 0); set(Calendar.SECOND, 0); set(Calendar.MILLISECOND, 0)
     }
@@ -88,6 +96,9 @@ class AttendanceActivity : AppCompatActivity() {
 
     // File URI for camera photo (TakePicture is reliable on all Android versions)
     private var photoUri: Uri? = null
+    private var currentPhotoFile: File? = null
+    private var waitingForSettingsReturn = false
+    private var permissionRequestedOnce = false
 
     // Primary: CustomCameraActivity launcher
     private val takePictureLauncher =
@@ -100,9 +111,8 @@ class AttendanceActivity : AppCompatActivity() {
                 launchSystemCamera()
             } else {
                 // User cancelled camera
-                btn.isEnabled  = true
-                status.text    = if (isCheckedIn) "Ready to Check-Out" else "Ready to Check-In"
-                subStatus.text = "Take a selfie to mark attendance."
+                cleanupCurrentPhotoFile()
+                restoreReadyState()
             }
         }
 
@@ -112,11 +122,26 @@ class AttendanceActivity : AppCompatActivity() {
             if (result.resultCode == RESULT_OK) {
                 processPhotoUriAndSave()
             } else {
-                btn.isEnabled  = true
-                status.text    = if (isCheckedIn) "Ready to Check-Out" else "Ready to Check-In"
-                subStatus.text = "Take a selfie to mark attendance."
+                cleanupCurrentPhotoFile()
+                restoreReadyState()
             }
         }
+
+    private fun restoreReadyState() {
+        btn.isEnabled  = true
+        btn.text       = if (isCheckedIn) "Check-Out" else "Check-In"
+        status.text    = if (isCheckedIn) "Ready to Check-Out" else "Ready to Check-In"
+        subStatus.text = "Take a selfie to mark attendance."
+    }
+
+    private fun cleanupCurrentPhotoFile() {
+        try {
+            currentPhotoFile?.takeIf { it.exists() }?.delete()
+        } catch (_: Exception) {
+        } finally {
+            currentPhotoFile = null
+        }
+    }
 
     private fun processPhotoUriAndSave() {
         val uri = photoUri
@@ -131,6 +156,7 @@ class AttendanceActivity : AppCompatActivity() {
                     val base64 = encodeUriToBase64(uri)
 
                     withContext(Dispatchers.Main) {
+                        if (isFinishing || isDestroyed) return@withContext
                         getNetworkTime { secureDate ->
                             if (isCheckedIn) saveCheckOut(base64, secureDate)
                             else saveCheckIn(base64, secureDate)
@@ -138,11 +164,14 @@ class AttendanceActivity : AppCompatActivity() {
                     }
                 } catch (e: Exception) {
                     withContext(Dispatchers.Main) {
+                        if (isFinishing || isDestroyed) return@withContext
                         btn.isEnabled  = true
-                        status.text    = "Error"
+                        status.text    = "Photo Error"
                         subStatus.text = "Photo processing failed. Please try again."
                         Toast.makeText(this@AttendanceActivity, "Photo error: ${e.message}", Toast.LENGTH_SHORT).show()
                     }
+                } finally {
+                    cleanupCurrentPhotoFile()
                 }
             }
         } else {
@@ -187,18 +216,18 @@ class AttendanceActivity : AppCompatActivity() {
         btnCalPrev.setOnClickListener {
             calendarMonth.add(Calendar.MONTH, -1)
             renderCalendar()
-            val startKey = SimpleDateFormat("yyyy-MM-01", Locale.getDefault()).format(calendarMonth.time)
+            val startKey = istDateFormat("yyyy-MM-01").format(calendarMonth.time)
             if (earliestLoadedDateKey.isNotEmpty() && startKey < earliestLoadedDateKey) {
                 loadAttendanceForMonth(calendarMonth)
             }
         }
         btnCalNext.setOnClickListener {
-            val now = Calendar.getInstance()
+            val now = istCalendar()
             if (calendarMonth.get(Calendar.YEAR) == now.get(Calendar.YEAR) &&
                 calendarMonth.get(Calendar.MONTH) == now.get(Calendar.MONTH)) return@setOnClickListener
             calendarMonth.add(Calendar.MONTH, 1)
             renderCalendar()
-            val startKey = SimpleDateFormat("yyyy-MM-01", Locale.getDefault()).format(calendarMonth.time)
+            val startKey = istDateFormat("yyyy-MM-01").format(calendarMonth.time)
             if (earliestLoadedDateKey.isNotEmpty() && startKey < earliestLoadedDateKey) {
                 loadAttendanceForMonth(calendarMonth)
             }
@@ -209,22 +238,40 @@ class AttendanceActivity : AppCompatActivity() {
         checkPermission()
     }
 
+    override fun onResume() {
+        super.onResume()
+        if (waitingForSettingsReturn) {
+            waitingForSettingsReturn = false
+            checkPermission()
+        }
+    }
+
     // ── Load designation + attendance history from Firestore ─────────────
     private fun loadUserData() {
         val uid = FirebaseAuth.getInstance().currentUser?.uid ?: return
 
-        // Designation, Work Location & Individual Weekly Off
+        // Designation, Name, Work Location & Individual Weekly Off
         FirebaseFirestore.getInstance().collection("users").document(uid).get()
             .addOnSuccessListener { doc ->
-                userDesignation  = doc.getString("designation")  ?: ""
-                userWorkLocation = doc.getString("workLocation") ?: ""
-                weeklyOffDays    = WeeklyOffManager.daysFromDocument(doc)
+                userDesignation   = doc.getString("designation") ?: ""
+                userWorkLocation  = doc.getString("workLocation") ?: ""
+                userDisplayName   = doc.getString("name")?.trim()?.takeIf { it.isNotBlank() }
+                    ?: doc.getString("displayName")?.trim()?.takeIf { it.isNotBlank() }
+                    ?: ""
+                weeklyOffDays     = WeeklyOffManager.daysFromDocument(doc)
+                userProfileLoaded = true
                 renderCalendar()
+                // If GPS already arrived before Firestore finished, re-evaluate with real assigned office
+                lastReceivedLocation?.let { handleLocationResult(it) }
+            }
+            .addOnFailureListener {
+                userProfileLoaded = true
+                lastReceivedLocation?.let { handleLocationResult(it) }
             }
 
         // Fast load: Query only last 90 days of attendance on app open (prevents downloading years of docs)
-        val cal90 = Calendar.getInstance().apply { add(Calendar.DAY_OF_YEAR, -90) }
-        val startDateStr = SimpleDateFormat("yyyy-MM-dd", Locale.getDefault()).format(cal90.time)
+        val cal90 = istCalendar().apply { add(Calendar.DAY_OF_YEAR, -90) }
+        val startDateStr = istDateFormat("yyyy-MM-dd").format(cal90.time)
         earliestLoadedDateKey = startDateStr
 
         FirebaseFirestore.getInstance()
@@ -251,9 +298,9 @@ class AttendanceActivity : AppCompatActivity() {
         val uid = FirebaseAuth.getInstance().currentUser?.uid ?: return
         val cal = monthCal.clone() as Calendar
         cal.set(Calendar.DAY_OF_MONTH, 1)
-        val startKey = SimpleDateFormat("yyyy-MM-01", Locale.getDefault()).format(cal.time)
+        val startKey = istDateFormat("yyyy-MM-01").format(cal.time)
         val maxDay = cal.getActualMaximum(Calendar.DAY_OF_MONTH)
-        val endKey = SimpleDateFormat("yyyy-MM-", Locale.getDefault()).format(cal.time) + String.format(Locale.US, "%02d", maxDay)
+        val endKey = istDateFormat("yyyy-MM-").format(cal.time) + String.format(Locale.US, "%02d", maxDay)
 
         FirebaseFirestore.getInstance()
             .collection("attendance").document(uid).collection("dates")
@@ -272,7 +319,7 @@ class AttendanceActivity : AppCompatActivity() {
             }
     }
 
-    // ── Individual weekly off (defaults to Tuesday if unset) ─────────────
+    // ── Individual weekly off (no default day — only explicit weeklyOffDays) ──
     private fun isWeeklyOff(cal: Calendar): Boolean {
         return WeeklyOffManager.isWeeklyOff(cal, weeklyOffDays)
     }
@@ -296,10 +343,10 @@ class AttendanceActivity : AppCompatActivity() {
 
     // ── Render calendar grid ──────────────────────────────────────────────
     private fun renderCalendar() {
-        val monthFmt = SimpleDateFormat("MMMM yyyy", Locale.getDefault())
-        val keyFmt   = SimpleDateFormat("yyyy-MM-dd",  Locale.getDefault())
-        val todayKey = keyFmt.format(Date())
-        val now      = Calendar.getInstance()
+        val monthFmt = istDateFormat("MMMM yyyy")
+        val keyFmt   = istDateFormat("yyyy-MM-dd")
+        val todayKey = getDate()
+        val now      = istCalendar()
 
         tvCalMonth.text = monthFmt.format(calendarMonth.time)
 
@@ -420,7 +467,7 @@ class AttendanceActivity : AppCompatActivity() {
         val hasRecord = attendanceMap[dateKey] != null
         if (isOff && !hasRecord) {
             tvWeeklyOff.visibility = View.VISIBLE
-            tvWeeklyOff.text = "Weekly Off (Tuesday)"
+            tvWeeklyOff.text = "Weekly Off (${WeeklyOffManager.formatLabel(weeklyOffDays)})"
             tvStatus.visibility   = View.GONE
             tvCheckIn.visibility  = View.GONE
             tvCheckOut.visibility = View.GONE
@@ -459,103 +506,238 @@ class AttendanceActivity : AppCompatActivity() {
 
     // ── Permission ────────────────────────────────────────────────────────
     private fun checkPermission() {
-        val locGranted = ContextCompat.checkSelfPermission(this, Manifest.permission.ACCESS_FINE_LOCATION) == PackageManager.PERMISSION_GRANTED
+        val fineGranted = ContextCompat.checkSelfPermission(this, Manifest.permission.ACCESS_FINE_LOCATION) == PackageManager.PERMISSION_GRANTED
+        val coarseGranted = ContextCompat.checkSelfPermission(this, Manifest.permission.ACCESS_COARSE_LOCATION) == PackageManager.PERMISSION_GRANTED
         val camGranted = ContextCompat.checkSelfPermission(this, Manifest.permission.CAMERA) == PackageManager.PERMISSION_GRANTED
-        if (!locGranted || !camGranted) {
-            com.google.android.material.dialog.MaterialAlertDialogBuilder(this)
-                .setTitle("Permissions Required")
-                .setMessage("Adyapan CRM needs access to your Location to verify your physical presence at the office when clocking in, and access to your Camera to capture a mandatory check-in selfie for enterprise verification.\n\nPlease grant these permissions on the next screen.")
-                .setCancelable(false)
-                .setPositiveButton("I Understand") { _, _ ->
-                    ActivityCompat.requestPermissions(
-                        this,
-                        arrayOf(Manifest.permission.ACCESS_FINE_LOCATION, Manifest.permission.CAMERA), 101
-                    )
-                }
-                .setNegativeButton("Cancel") { dialog, _ ->
-                    dialog.dismiss()
-                    Toast.makeText(this, "Permissions are required to mark attendance.", Toast.LENGTH_LONG).show()
-                }
-                .show()
-        } else {
+
+        if (fineGranted && camGranted) {
             getLocation()
+            return
         }
+
+        // Android 12+ user granted "Approximate" only — guide clearly to enable "Precise"
+        if (!fineGranted && coarseGranted) {
+            status.text    = "Precise Location Required"
+            subStatus.text = "Enable 'Use precise location' in App Settings → Permissions → Location."
+            btn.isEnabled  = false
+            updateSelfieCardBackground(intArrayOf(Color.parseColor("#FEF3C7"), Color.parseColor("#FFE599")))
+            com.google.android.material.dialog.MaterialAlertDialogBuilder(this)
+                .setTitle("Enable Precise Location")
+                .setMessage("Your phone currently has 'Approximate' location enabled. Please turn ON 'Use precise location' so we can verify you are inside the office.")
+                .setPositiveButton("Open Settings") { _, _ ->
+                    waitingForSettingsReturn = true
+                    val intent = android.content.Intent(
+                        Settings.ACTION_APPLICATION_DETAILS_SETTINGS,
+                        Uri.fromParts("package", packageName, null)
+                    )
+                    startActivity(intent)
+                }
+                .setNegativeButton("Cancel", null)
+                .show()
+            return
+        }
+
+        val permanentlyDenied = permissionRequestedOnce && (
+            (!fineGranted && !ActivityCompat.shouldShowRequestPermissionRationale(this, Manifest.permission.ACCESS_FINE_LOCATION)) ||
+                (!camGranted && !ActivityCompat.shouldShowRequestPermissionRationale(this, Manifest.permission.CAMERA))
+            )
+
+        if (permanentlyDenied) {
+            status.text    = "Permissions Disabled"
+            subStatus.text = "Enable Location & Camera in App Settings, then return."
+            btn.isEnabled  = false
+            updateSelfieCardBackground(intArrayOf(Color.parseColor("#FEF3C7"), Color.parseColor("#FFE599")))
+            com.google.android.material.dialog.MaterialAlertDialogBuilder(this)
+                .setTitle("Enable Permissions in Settings")
+                .setMessage("Location or Camera permission was permanently denied. Please open App Settings → Permissions and allow both to mark attendance.")
+                .setPositiveButton("Open Settings") { _, _ ->
+                    waitingForSettingsReturn = true
+                    val intent = android.content.Intent(
+                        Settings.ACTION_APPLICATION_DETAILS_SETTINGS,
+                        Uri.fromParts("package", packageName, null)
+                    )
+                    startActivity(intent)
+                }
+                .setNegativeButton("Cancel", null)
+                .show()
+            return
+        }
+
+        com.google.android.material.dialog.MaterialAlertDialogBuilder(this)
+            .setTitle("Permissions Required")
+            .setMessage("Adyapan CRM needs Precise Location to verify your physical presence at the office when clocking in, and Camera access to capture a mandatory check-in selfie.\n\nPlease allow both permissions on the next screen.")
+            .setCancelable(false)
+            .setPositiveButton("I Understand") { _, _ ->
+                permissionRequestedOnce = true
+                ActivityCompat.requestPermissions(
+                    this,
+                    arrayOf(Manifest.permission.ACCESS_FINE_LOCATION, Manifest.permission.CAMERA), 101
+                )
+            }
+            .setNegativeButton("Cancel") { dialog, _ ->
+                dialog.dismiss()
+                status.text    = "Permission Required"
+                subStatus.text = "Tap Refresh after granting Location & Camera."
+                Toast.makeText(this, "Permissions are required to mark attendance.", Toast.LENGTH_LONG).show()
+            }
+            .show()
     }
 
     override fun onRequestPermissionsResult(requestCode: Int, permissions: Array<out String>, grantResults: IntArray) {
         super.onRequestPermissionsResult(requestCode, permissions, grantResults)
-        if (requestCode == 101 && grantResults.all { it == PackageManager.PERMISSION_GRANTED }) {
-            getLocation()
-        } else {
-            Toast.makeText(this, "Location and Camera permissions required", Toast.LENGTH_SHORT).show()
+        if (requestCode == 101) {
+            val fineGranted = ContextCompat.checkSelfPermission(this, Manifest.permission.ACCESS_FINE_LOCATION) == PackageManager.PERMISSION_GRANTED
+            val camGranted = ContextCompat.checkSelfPermission(this, Manifest.permission.CAMERA) == PackageManager.PERMISSION_GRANTED
+            if (fineGranted && camGranted) {
+                getLocation()
+            } else {
+                checkPermission()
+            }
         }
     }
 
-    // ── Location ──────────────────────────────────────────────────────────
+    private fun isDeviceLocationEnabled(): Boolean {
+        val lm = getSystemService(LOCATION_SERVICE) as? android.location.LocationManager ?: return false
+        return try {
+            lm.isProviderEnabled(android.location.LocationManager.GPS_PROVIDER) ||
+                lm.isProviderEnabled(android.location.LocationManager.NETWORK_PROVIDER)
+        } catch (_: Exception) {
+            false
+        }
+    }
+
+    private fun promptEnableGps() {
+        status.text    = "Location (GPS) is Off"
+        subStatus.text = "Turn on phone Location, then tap Refresh."
+        btn.isEnabled  = false
+        updateSelfieCardBackground(intArrayOf(Color.parseColor("#FEF3C7"), Color.parseColor("#FFE599")))
+        com.google.android.material.dialog.MaterialAlertDialogBuilder(this)
+            .setTitle("Turn On Location")
+            .setMessage("Your phone's Location / GPS is turned off. Please turn it on (High Accuracy mode) and return to mark attendance.")
+            .setPositiveButton("Open Location Settings") { _, _ ->
+                waitingForSettingsReturn = true
+                startActivity(android.content.Intent(Settings.ACTION_LOCATION_SOURCE_SETTINGS))
+            }
+            .setNegativeButton("Cancel", null)
+            .show()
+    }
+
+    // ── Bulletproof 3-Layer Location Fetch ────────────────────────────────
     private fun getLocation() {
+        if (ActivityCompat.checkSelfPermission(this, Manifest.permission.ACCESS_FINE_LOCATION) != PackageManager.PERMISSION_GRANTED) {
+            checkPermission()
+            return
+        }
+        if (!isDeviceLocationEnabled()) {
+            promptEnableGps()
+            return
+        }
+
+        // Cancel any previous in-flight request before starting a fresh one
+        locationTimeoutJob?.cancel()
+        locationCts?.cancel()
+
         val fused = LocationServices.getFusedLocationProviderClient(this)
-        if (ActivityCompat.checkSelfPermission(this, Manifest.permission.ACCESS_FINE_LOCATION) != PackageManager.PERMISSION_GRANTED) return
+        val cts = com.google.android.gms.tasks.CancellationTokenSource()
+        locationCts = cts
+        var hasResolved = false
+
+        fun isAlive(): Boolean = !isFinishing && !isDestroyed
+
+        fun showWeakSignal(msg: String = "Move near a window or toggle GPS off/on, then tap Refresh.") {
+            if (!isAlive() || hasResolved) return
+            hasResolved = true
+            locationTimeoutJob?.cancel()
+            status.text    = "GPS Signal Weak"
+            subStatus.text = msg
+            btn.isEnabled  = false
+            updateSelfieCardBackground(intArrayOf(Color.parseColor("#FFF3E8"), Color.parseColor("#FFF0E0")))
+        }
+
+        fun resolveWith(loc: android.location.Location) {
+            if (!isAlive() || hasResolved) return
+            hasResolved = true
+            locationTimeoutJob?.cancel()
+            locationCts?.cancel()
+            handleLocationResult(loc)
+        }
+
+        fun tryLastKnownFallback() {
+            if (!isAlive() || hasResolved) return
+            fused.lastLocation
+                .addOnSuccessListener { lastLoc ->
+                    if (!isAlive() || hasResolved) return@addOnSuccessListener
+                    val isFresh = lastLoc != null &&
+                        (System.currentTimeMillis() - lastLoc.time) < 2 * 60 * 1000L
+                    if (isFresh && lastLoc != null) {
+                        resolveWith(lastLoc)
+                    } else {
+                        showWeakSignal()
+                    }
+                }
+                .addOnFailureListener {
+                    showWeakSignal("Location service busy. Tap Refresh to try again.")
+                }
+        }
+
+        fun tryBalancedFallback() {
+            if (!isAlive() || hasResolved) return
+            subStatus.text = "Using Wi-Fi / Mobile network for indoor fix..."
+            val balCts = com.google.android.gms.tasks.CancellationTokenSource()
+            locationCts = balCts
+            fused.getCurrentLocation(Priority.PRIORITY_BALANCED_POWER_ACCURACY, balCts.token)
+                .addOnSuccessListener { loc ->
+                    if (!isAlive() || hasResolved) return@addOnSuccessListener
+                    if (loc != null) resolveWith(loc) else tryLastKnownFallback()
+                }
+                .addOnFailureListener {
+                    tryLastKnownFallback()
+                }
+        }
 
         status.text    = "Fetching location..."
         subStatus.text = "Please wait a moment."
         btn.isEnabled  = false
         updateSelfieCardBackground(intArrayOf(Color.parseColor("#FFF3E8"), Color.parseColor("#FFF0E0")))
 
-        val cts = com.google.android.gms.tasks.CancellationTokenSource()
-
-        // Layer 1: Fresh GPS fetch with 20-second timeout
-        val timeoutJob = lifecycleScope.launch(Dispatchers.IO) {
-            kotlinx.coroutines.delay(20_000L)
+        // Layer 1 (0–10s): High Accuracy GPS
+        // Layer 2 (10–20s): Balanced Power (Wi-Fi + Cell) — great indoors on Redmi/Realme/Vivo/Oppo
+        // Layer 3 (20s+): Fresh cached lastLocation (<2 min)
+        locationTimeoutJob = lifecycleScope.launch(Dispatchers.IO) {
+            kotlinx.coroutines.delay(10_000L)
             withContext(Dispatchers.Main) {
-                cts.cancel() // stop GPS fetch after 20 sec
-
-                // Layer 2: GPS timed out → try lastLocation only if < 2 min fresh
-                fused.lastLocation.addOnSuccessListener { lastLoc ->
-                    val isFresh = lastLoc != null &&
-                        (System.currentTimeMillis() - lastLoc.time) < 2 * 60 * 1000L
-
-                    if (isFresh) {
-                        // ✅ Recent cached location → use it as trusted fallback
-                        handleLocationResult(lastLoc!!)
-                    } else {
-                        // ❌ No fresh location available → show clear message
-                        status.text    = "GPS Signal Weak"
-                        subStatus.text = "Please refresh again."
-                        btn.isEnabled  = false
-                        updateSelfieCardBackground(intArrayOf(Color.parseColor("#FFF3E8"), Color.parseColor("#FFF0E0")))
-                    }
+                if (!hasResolved && isAlive()) {
+                    cts.cancel()
+                    tryBalancedFallback()
+                }
+            }
+            kotlinx.coroutines.delay(10_000L)
+            withContext(Dispatchers.Main) {
+                if (!hasResolved && isAlive()) {
+                    locationCts?.cancel()
+                    tryLastKnownFallback()
                 }
             }
         }
 
-        fused.getCurrentLocation(com.google.android.gms.location.Priority.PRIORITY_HIGH_ACCURACY, cts.token)
+        fused.getCurrentLocation(Priority.PRIORITY_HIGH_ACCURACY, cts.token)
             .addOnSuccessListener { loc ->
-                timeoutJob.cancel() // GPS came in time, cancel timeout
+                if (!isAlive() || hasResolved) return@addOnSuccessListener
                 if (loc != null) {
-                    handleLocationResult(loc) // ✅ Fresh GPS — most accurate
+                    resolveWith(loc)
                 } else {
-                    // GPS returned null → check fresh lastLocation
-                    fused.lastLocation.addOnSuccessListener { lastLoc ->
-                        val isFresh = lastLoc != null &&
-                            (System.currentTimeMillis() - lastLoc.time) < 2 * 60 * 1000L
-                        if (isFresh) {
-                            handleLocationResult(lastLoc!!)
-                        } else {
-                            status.text    = "GPS Signal Weak"
-                            subStatus.text = "Please refresh again."
-                            btn.isEnabled  = false
-                            updateSelfieCardBackground(intArrayOf(Color.parseColor("#FFF3E8"), Color.parseColor("#FFF0E0")))
-                        }
-                    }
+                    tryBalancedFallback()
                 }
             }
             .addOnFailureListener {
-                timeoutJob.cancel()
-                status.text    = "GPS Signal Weak"
-                subStatus.text = "Please refresh again."
-                btn.isEnabled  = false
-                updateSelfieCardBackground(intArrayOf(Color.parseColor("#FFECEB"), Color.parseColor("#FFD1CF")))
+                tryBalancedFallback()
             }
+    }
+
+    override fun onDestroy() {
+        locationTimeoutJob?.cancel()
+        locationCts?.cancel()
+        super.onDestroy()
     }
 
 
@@ -569,12 +751,37 @@ class AttendanceActivity : AppCompatActivity() {
         }
         if (isMockLocation) {
             status.text    = "Mock Location Detected"
-            subStatus.text = "Fake GPS is not allowed."
+            subStatus.text = "Fake GPS is not allowed. Disable mock location apps."
+            btn.isEnabled  = false
             updateSelfieCardBackground(intArrayOf(Color.parseColor("#FFECEB"), Color.parseColor("#FFD1CF")))
             return
         }
+
+        // Reject wildly inaccurate cell-tower jumps (>250m)
+        if (location.hasAccuracy() && location.accuracy > maxAcceptableAccuracy) {
+            status.text    = "Location Accuracy Too Low"
+            subStatus.text = "Accuracy is ±${location.accuracy.toInt()}m. Move near a window and tap Refresh."
+            btn.isEnabled  = false
+            updateSelfieCardBackground(intArrayOf(Color.parseColor("#FFF3E8"), Color.parseColor("#FFF0E0")))
+            return
+        }
+
+        lastReceivedLocation = location
         lat = location.latitude
         lng = location.longitude
+        lastAccuracyMeters = if (location.hasAccuracy()) location.accuracy.toInt() else 0
+
+        // Wait briefly for userWorkLocation if Firestore profile hasn't loaded yet
+        if (!userProfileLoaded) {
+            status.text    = "Checking assigned office..."
+            subStatus.text = "Please wait a moment."
+            btn.isEnabled  = false
+            return
+        }
+
+        val accuracyBuffer = lastAccuracyMeters.coerceIn(0, maxAccuracyBuffer)
+        val effectiveRadius = allowedRadius + accuracyBuffer
+        val accText = if (lastAccuracyMeters > 0) " (±${lastAccuracyMeters}m GPS)" else ""
 
         val result1 = FloatArray(1)
         Location.distanceBetween(lat, lng, office1Lat, office1Lng, result1)
@@ -592,19 +799,19 @@ class AttendanceActivity : AppCompatActivity() {
         when {
             // Strict Assigned Office 1
             isOffice1Assigned -> {
-                if (dist1 <= allowedRadius) {
+                if (dist1 <= effectiveRadius) {
                     status.text    = "Inside $office1Name"
-                    subStatus.text = "You are within ${dist1}m of your assigned office."
-                    btn.isEnabled  = true
+                    subStatus.text = "Within ${dist1}m of your assigned office$accText."
+                    btn.isEnabled  = false
                     checkToday()
-                } else if (dist2 <= allowedRadius) {
+                } else if (dist2 <= effectiveRadius) {
                     status.text    = "Assigned Office Mismatch"
                     subStatus.text = "You are at $office2Name, but your assigned location is $office1Name."
                     btn.isEnabled  = false
                     updateSelfieCardBackground(intArrayOf(Color.parseColor("#FFECEB"), Color.parseColor("#FFD1CF")))
                 } else {
                     status.text    = "Outside Office"
-                    subStatus.text = "You are ${dist1}m away from $office1Name."
+                    subStatus.text = "You are ${dist1}m away from $office1Name$accText."
                     btn.isEnabled  = false
                     updateSelfieCardBackground(intArrayOf(Color.parseColor("#FFECEB"), Color.parseColor("#FFD1CF")))
                 }
@@ -612,19 +819,19 @@ class AttendanceActivity : AppCompatActivity() {
 
             // Strict Assigned Office 2
             isOffice2Assigned -> {
-                if (dist2 <= allowedRadius) {
+                if (dist2 <= effectiveRadius) {
                     status.text    = "Inside $office2Name"
-                    subStatus.text = "You are within ${dist2}m of your assigned office."
-                    btn.isEnabled  = true
+                    subStatus.text = "Within ${dist2}m of your assigned office$accText."
+                    btn.isEnabled  = false
                     checkToday()
-                } else if (dist1 <= allowedRadius) {
+                } else if (dist1 <= effectiveRadius) {
                     status.text    = "Assigned Office Mismatch"
                     subStatus.text = "You are at $office1Name, but your assigned location is $office2Name."
                     btn.isEnabled  = false
                     updateSelfieCardBackground(intArrayOf(Color.parseColor("#FFECEB"), Color.parseColor("#FFD1CF")))
                 } else {
                     status.text    = "Outside Office"
-                    subStatus.text = "You are ${dist2}m away from $office2Name."
+                    subStatus.text = "You are ${dist2}m away from $office2Name$accText."
                     btn.isEnabled  = false
                     updateSelfieCardBackground(intArrayOf(Color.parseColor("#FFECEB"), Color.parseColor("#FFD1CF")))
                 }
@@ -632,21 +839,21 @@ class AttendanceActivity : AppCompatActivity() {
 
             // Unassigned / Open location (Allow at EITHER Office 1 OR Office 2)
             else -> {
-                if (dist1 <= allowedRadius) {
+                if (dist1 <= effectiveRadius) {
                     status.text    = "Inside $office1Name"
-                    subStatus.text = "You are within ${dist1}m of the office."
-                    btn.isEnabled  = true
+                    subStatus.text = "Within ${dist1}m of the office$accText."
+                    btn.isEnabled  = false
                     checkToday()
-                } else if (dist2 <= allowedRadius) {
+                } else if (dist2 <= effectiveRadius) {
                     status.text    = "Inside $office2Name"
-                    subStatus.text = "You are within ${dist2}m of the office."
-                    btn.isEnabled  = true
+                    subStatus.text = "Within ${dist2}m of the office$accText."
+                    btn.isEnabled  = false
                     checkToday()
                 } else {
                     val minDistance = minOf(dist1, dist2)
                     val nearestOffice = if (dist1 < dist2) office1Name else office2Name
                     status.text    = "Outside Office"
-                    subStatus.text = "You are ${minDistance}m away from $nearestOffice."
+                    subStatus.text = "You are ${minDistance}m away from $nearestOffice$accText."
                     btn.isEnabled  = false
                     updateSelfieCardBackground(intArrayOf(Color.parseColor("#FFECEB"), Color.parseColor("#FFD1CF")))
                 }
@@ -675,25 +882,49 @@ class AttendanceActivity : AppCompatActivity() {
                     .collection("attendance").document(userId)
                     .collection("dates").document(date).get()
                     .addOnSuccessListener { attDoc ->
+                        btn.visibility = View.VISIBLE
                         if (attDoc.exists()) {
+                            val checkInStr = attDoc.getString("checkIn")?.takeIf { it.isNotBlank() }
+                            if (checkInStr != null) {
+                                checkInTimeMap[date] = checkInStr
+                            }
+                            val stStr = attDoc.getString("status")?.takeIf { it.isNotBlank() }
+                            if (stStr != null) {
+                                attendanceMap[date] = stStr
+                            }
                             val checkOutTime = attDoc.getString("checkOut")
                             if (!checkOutTime.isNullOrEmpty()) {
-                                isCheckedIn   = false
-                                btn.text      = "Attendance Completed"
-                                btn.isEnabled = false
+                                isCheckedIn    = false
+                                btn.text       = "Attendance Completed"
+                                btn.isEnabled  = false
+                                status.text    = "Attendance Completed"
+                                subStatus.text = "In: ${checkInStr ?: "--"} • Out: $checkOutTime • ${stStr ?: "Present"}"
                                 updateSelfieCardBackground(intArrayOf(Color.parseColor("#E8F5E9"), Color.parseColor("#C8E6C9")))
                             } else {
-                                isCheckedIn   = true
-                                btn.text      = "Check-Out"
+                                isCheckedIn    = true
+                                btn.text       = "Check-Out"
+                                btn.isEnabled  = true
+                                status.text    = "Checked In • ${stStr ?: "Present"}"
+                                subStatus.text = "Checked in at ${checkInStr ?: "--"}. Tap Check-Out when leaving."
                                 updateSelfieCardBackground(intArrayOf(Color.parseColor("#E8F5E9"), Color.parseColor("#C8E6C9")))
                             }
                         } else {
                             isCheckedIn   = false
                             btn.text      = "Check-In"
+                            btn.isEnabled = true
                             updateSelfieCardBackground(intArrayOf(Color.parseColor("#E3F2FD"), Color.parseColor("#BBDEFB")))
                         }
+                        renderCalendar()
                         setupSelfieCapture()
                     }
+                    .addOnFailureListener {
+                        subStatus.text = "Unable to verify today's record. Check internet & tap Refresh."
+                        btn.isEnabled  = false
+                    }
+            }
+            .addOnFailureListener {
+                subStatus.text = "Network error checking device. Check internet & tap Refresh."
+                btn.isEnabled  = false
             }
     }
 
@@ -707,7 +938,9 @@ class AttendanceActivity : AppCompatActivity() {
 
     private fun launchCamera(forceSystemCamera: Boolean = false) {
         try {
+            cleanupCurrentPhotoFile()
             val photoFile = File.createTempFile("selfie_${System.currentTimeMillis()}", ".jpg", cacheDir)
+            currentPhotoFile = photoFile
             photoUri = FileProvider.getUriForFile(
                 this,
                 "${packageName}.provider",
@@ -730,7 +963,9 @@ class AttendanceActivity : AppCompatActivity() {
     private fun launchSystemCamera() {
         try {
             if (photoUri == null) {
+                cleanupCurrentPhotoFile()
                 val photoFile = File.createTempFile("selfie_${System.currentTimeMillis()}", ".jpg", cacheDir)
+                currentPhotoFile = photoFile
                 photoUri = FileProvider.getUriForFile(
                     this,
                     "${packageName}.provider",
@@ -846,9 +1081,9 @@ class AttendanceActivity : AppCompatActivity() {
     }
 
     private fun performRetentionCleanup(uid: String) {
-        val cal = Calendar.getInstance()
+        val cal = istCalendar()
         cal.add(Calendar.DAY_OF_YEAR, -45)
-        val thresholdDateStr = SimpleDateFormat("yyyy-MM-dd", Locale.getDefault()).format(cal.time)
+        val thresholdDateStr = istDateFormat("yyyy-MM-dd").format(cal.time)
 
         val db = FirebaseFirestore.getInstance()
         db.collection("attendance").document(uid).collection("dates")
@@ -880,19 +1115,30 @@ class AttendanceActivity : AppCompatActivity() {
 
     // ── Check-In ──────────────────────────────────────────────────────────
     private fun saveCheckIn(selfieBase64: String, secureDate: Date) {
-        val user   = FirebaseAuth.getInstance().currentUser ?: return
+        val user = FirebaseAuth.getInstance().currentUser
+        if (user == null) {
+            btn.isEnabled  = true
+            status.text    = "Session Expired"
+            subStatus.text = "Please log in again to mark attendance."
+            Toast.makeText(this, "Session expired. Please log in again.", Toast.LENGTH_LONG).show()
+            return
+        }
         val userId = user.uid
         val date   = getDate(secureDate)
         val time   = getTime(secureDate)
         val statusVal = determineStatusForTime(time)
         val email  = user.email ?: ""
-        val empName = if (email.contains("@")) email.substringBefore("@").replaceFirstChar { it.uppercase() } else "Employee"
+        val empName = userDisplayName.ifBlank {
+            user.displayName?.trim()?.takeIf { it.isNotBlank() }
+                ?: if (email.contains("@")) email.substringBefore("@").replaceFirstChar { it.uppercase() } else "Employee"
+        }
 
         val lockData = hashMapOf("userId" to userId, "timestamp" to secureDate.time)
         val attData  = hashMapOf(
             "userId" to userId, "employeeName" to empName, "date" to date,
             "checkIn" to time, "checkOut" to null, "status" to statusVal,
-            "lat" to lat, "lng" to lng, "deviceId" to deviceId, "checkInSelfie" to selfieBase64
+            "lat" to lat, "lng" to lng, "locationAccuracy" to lastAccuracyMeters,
+            "deviceId" to deviceId, "checkInSelfie" to selfieBase64
         )
 
         val db    = FirebaseFirestore.getInstance()
@@ -901,10 +1147,12 @@ class AttendanceActivity : AppCompatActivity() {
         batch.set(db.collection("attendance").document(userId).collection("dates").document(date), attData)
         batch.commit()
             .addOnSuccessListener {
-                Toast.makeText(this, "Check-In Successful", Toast.LENGTH_SHORT).show()
-                btn.text      = "Check-Out"
-                btn.isEnabled = true   // re-enable for checkout
-                isCheckedIn   = true
+                Toast.makeText(this, "Check-In Successful — $statusVal ($time)", Toast.LENGTH_LONG).show()
+                btn.text       = "Check-Out"
+                btn.isEnabled  = true   // re-enable for checkout
+                isCheckedIn    = true
+                status.text    = "Checked In • $statusVal"
+                subStatus.text = "Checked in at $time. Tap Check-Out when leaving."
                 updateSelfieCardBackground(intArrayOf(Color.parseColor("#E8F5E9"), Color.parseColor("#C8E6C9")))
                 // Refresh calendar
                 attendanceMap[date] = statusVal
@@ -912,8 +1160,10 @@ class AttendanceActivity : AppCompatActivity() {
                 renderCalendar()
             }
             .addOnFailureListener {
-                btn.isEnabled = true   // re-enable so user can retry
-                Toast.makeText(this, "Failed to save attendance", Toast.LENGTH_SHORT).show()
+                btn.isEnabled  = true   // re-enable so user can retry
+                status.text    = "Check-In Failed"
+                subStatus.text = "Check internet connection and tap Check-In again."
+                Toast.makeText(this, "Failed to save attendance. Check internet & retry.", Toast.LENGTH_LONG).show()
             }
     }
 
@@ -935,11 +1185,49 @@ class AttendanceActivity : AppCompatActivity() {
 
     // ── Check-Out ─────────────────────────────────────────────────────────
     private fun saveCheckOut(selfieBase64: String, secureDate: Date) {
-        val user   = FirebaseAuth.getInstance().currentUser ?: return
+        val user = FirebaseAuth.getInstance().currentUser
+        if (user == null) {
+            btn.isEnabled  = true
+            status.text    = "Session Expired"
+            subStatus.text = "Please log in again to mark check-out."
+            Toast.makeText(this, "Session expired. Please log in again.", Toast.LENGTH_LONG).show()
+            return
+        }
         val userId = user.uid
         val date   = getDate(secureDate)
         val time   = getTime(secureDate)
-        val cal = Calendar.getInstance(java.util.TimeZone.getTimeZone("Asia/Kolkata"))
+
+        // Ensure we have today's real check-in time from Firestore if memory map missed it
+        val cachedCheckIn = checkInTimeMap[date]
+        if (cachedCheckIn.isNullOrBlank()) {
+            FirebaseFirestore.getInstance()
+                .collection("attendance").document(userId)
+                .collection("dates").document(date).get()
+                .addOnSuccessListener { doc ->
+                    val realCheckIn = doc.getString("checkIn")?.takeIf { it.isNotBlank() }
+                    if (realCheckIn != null) checkInTimeMap[date] = realCheckIn
+                    doc.getString("status")?.takeIf { it.isNotBlank() }?.let { attendanceMap[date] = it }
+                    commitCheckOut(userId, date, time, selfieBase64, secureDate)
+                }
+                .addOnFailureListener {
+                    btn.isEnabled  = true
+                    status.text    = "Check-Out Failed"
+                    subStatus.text = "Could not verify check-in time. Check internet & retry."
+                    Toast.makeText(this, "Network error verifying check-in time.", Toast.LENGTH_LONG).show()
+                }
+            return
+        }
+        commitCheckOut(userId, date, time, selfieBase64, secureDate)
+    }
+
+    private fun commitCheckOut(
+        userId: String,
+        date: String,
+        time: String,
+        selfieBase64: String,
+        secureDate: Date
+    ) {
+        val cal = istCalendar()
         cal.time = secureDate
         val isEarlyLeave = cal.get(Calendar.HOUR_OF_DAY) < 20
 
@@ -978,6 +1266,8 @@ class AttendanceActivity : AppCompatActivity() {
             .update(updates)
             .addOnSuccessListener {
                 attendanceMap[date] = newStatus
+                status.text    = "Attendance Completed"
+                subStatus.text = "In: $checkInTimeStr • Out: $time • $newStatus"
                 updateSelfieCardBackground(intArrayOf(Color.parseColor("#E8F5E9"), Color.parseColor("#C8E6C9")))
                 renderCalendar()
                 val msg = if (isEarlyLeave) {
@@ -990,7 +1280,10 @@ class AttendanceActivity : AppCompatActivity() {
                 btn.text      = "Attendance Completed"
             }
             .addOnFailureListener {
-                Toast.makeText(this, "Failed to save check-out", Toast.LENGTH_SHORT).show()
+                btn.isEnabled  = true   // re-enable so user can retry
+                status.text    = "Check-Out Failed"
+                subStatus.text = "Check internet connection and tap Check-Out again."
+                Toast.makeText(this, "Failed to save check-out. Check internet & retry.", Toast.LENGTH_LONG).show()
             }
     }
 
@@ -1002,45 +1295,54 @@ class AttendanceActivity : AppCompatActivity() {
         return determineStatusForTime(getTime())
     }
 
-    private fun getDate(dateObj: Date = Date()): String {
-        val sdf = SimpleDateFormat("yyyy-MM-dd", Locale.US)
-        sdf.timeZone = java.util.TimeZone.getTimeZone("Asia/Kolkata")
-        return sdf.format(dateObj)
-    }
+    private fun istCalendar(): Calendar =
+        Calendar.getInstance(java.util.TimeZone.getTimeZone("Asia/Kolkata"))
 
-    private fun getTime(dateObj: Date = Date()): String {
-        val sdf = SimpleDateFormat("HH:mm:ss", Locale.US)
-        sdf.timeZone = java.util.TimeZone.getTimeZone("Asia/Kolkata")
-        return sdf.format(dateObj)
-    }
+    private fun istDateFormat(pattern: String): SimpleDateFormat =
+        SimpleDateFormat(pattern, Locale.US).apply {
+            timeZone = java.util.TimeZone.getTimeZone("Asia/Kolkata")
+        }
+
+    private fun getDate(dateObj: Date = Date()): String =
+        istDateFormat("yyyy-MM-dd").format(dateObj)
+
+    private fun getTime(dateObj: Date = Date()): String =
+        istDateFormat("HH:mm:ss").format(dateObj)
 
     private fun getNetworkTime(callback: (Date) -> Unit) {
+        if (isFinishing || isDestroyed) return
         // Modern AlertDialog instead of deprecated ProgressDialog
-        val progressDialog = MaterialAlertDialogBuilder(this)
-            .setMessage("Verifying secure time...")
-            .setCancelable(false)
-            .create()
-            .also { it.show() }
+        val progressDialog = try {
+            MaterialAlertDialogBuilder(this)
+                .setMessage("Verifying secure time...")
+                .setCancelable(false)
+                .create()
+                .also { it.show() }
+        } catch (_: Exception) {
+            null
+        }
 
         // lifecycleScope instead of raw Thread — auto-cancels if Activity destroyed
         lifecycleScope.launch(Dispatchers.IO) {
-            try {
+            var connection: java.net.HttpURLConnection? = null
+            val resolvedDate = try {
                 val url = java.net.URL("https://www.google.com")
-                val connection = url.openConnection() as java.net.HttpURLConnection
+                connection = url.openConnection() as java.net.HttpURLConnection
                 connection.requestMethod = "HEAD"
                 connection.connectTimeout = 3000
                 connection.readTimeout = 3000
                 val dateHeader = connection.date
-                withContext(Dispatchers.Main) {
-                    progressDialog.dismiss()
-                    if (dateHeader > 0) callback(Date(dateHeader))
-                    else callback(Date())
-                }
-            } catch (e: Exception) {
-                withContext(Dispatchers.Main) {
-                    progressDialog.dismiss()
-                    callback(Date())
-                }
+                if (dateHeader > 0) Date(dateHeader) else Date()
+            } catch (_: Exception) {
+                Date()
+            } finally {
+                try { connection?.disconnect() } catch (_: Exception) {}
+            }
+            withContext(Dispatchers.Main) {
+                try {
+                    if (!isFinishing && !isDestroyed) progressDialog?.dismiss()
+                } catch (_: Exception) {}
+                if (!isFinishing && !isDestroyed) callback(resolvedDate)
             }
         }
     }

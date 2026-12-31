@@ -227,7 +227,7 @@ class AdminEmployeesFragment : Fragment() {
                         val dept = doc.getString("department") ?: ""
                         val desig = doc.getString("designation") ?: ""
                         val loc = doc.getString("workLocation") ?: ""
-                        val offLabel = WeeklyOffManager.formatLabel(WeeklyOffManager.daysFromDocument(doc))
+                        val offLabel = WeeklyOffManager.formatDays(WeeklyOffManager.daysFromDocument(doc)).joinToString(", ")
                         sb.appendLine(
                             listOf(uid, email, name, dept, desig, loc, offLabel)
                                 .joinToString(",") { csvEscape(it) }

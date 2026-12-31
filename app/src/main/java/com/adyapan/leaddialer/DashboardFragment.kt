@@ -121,12 +121,75 @@ fun DashboardScreen(
     // Announcements states
     var showAnnouncementsDialog by remember { mutableStateOf(false) }
     val announcementsList = remember { mutableStateListOf<Map<String, Any>>() }
+    var popupAnnouncement by remember { mutableStateOf<Map<String, Any>?>(null) }
 
-    // Fetch announcements from Firestore ON-DEMAND only when user opens the dialog (saves 100% continuous listener reads)
+    // Helper: extract millis timestamp safely from numeric or Firestore Timestamp fields
+    fun extractCreatedMs(doc: com.google.firebase.firestore.DocumentSnapshot): Long {
+        val raw = doc.get("createdAt") ?: doc.get("timestamp")
+        return when (raw) {
+            is Number -> raw.toLong()
+            is com.google.firebase.Timestamp -> raw.toDate().time
+            else -> 0L
+        }
+    }
+
+    // Real-time listener for latest announcement (last 24 hours only) — auto-shows popup once per announcement
+    DisposableEffect(Unit) {
+        val langPrefs = context.getSharedPreferences("app_lang_prefs", android.content.Context.MODE_PRIVATE)
+        val userLang = langPrefs.getString("preferred_lang", "en") ?: "en"
+        val seenPrefs = context.getSharedPreferences("announcement_seen_prefs", android.content.Context.MODE_PRIVATE)
+
+        val reg = FirebaseFirestore.getInstance()
+            .collection("announcements")
+            .orderBy("createdAt", com.google.firebase.firestore.Query.Direction.DESCENDING)
+            .limit(10)
+            .addSnapshotListener { snap, error ->
+                if (error != null || snap == null) return@addSnapshotListener
+                val cutoffMs = System.currentTimeMillis() - (24L * 60L * 60L * 1000L)
+                val seenIds = seenPrefs.getStringSet("seen_ids", emptySet()) ?: emptySet()
+
+                for (doc in snap.documents) {
+                    val createdMs = extractCreatedMs(doc)
+                    // Ignore announcements older than 24 hours
+                    if (createdMs > 0L && createdMs < cutoffMs) continue
+
+                    @Suppress("UNCHECKED_CAST")
+                    val targetLangs = doc.get("targetLangs") as? List<String>
+                    val targetLangOld = doc.getString("targetLang")
+                    val shouldShow = when {
+                        targetLangs != null -> targetLangs.contains("all") ||
+                                targetLangs.any { it.equals(userLang, ignoreCase = true) }
+                        targetLangOld != null -> targetLangOld == "all" ||
+                                targetLangOld.equals(userLang, ignoreCase = true)
+                        else -> true
+                    }
+                    if (!shouldShow) continue
+
+                    if (!seenIds.contains(doc.id)) {
+                        @Suppress("UNCHECKED_CAST")
+                        val translations = doc.get("translations") as? Map<String, String>
+                        val textToShow = translations?.get(userLang) ?: doc.getString("text") ?: ""
+                        if (textToShow.isNotBlank()) {
+                            popupAnnouncement = mapOf(
+                                "id"        to doc.id,
+                                "text"      to textToShow,
+                                "createdAt" to createdMs
+                            )
+                            break
+                        }
+                    }
+                }
+            }
+
+        onDispose { reg.remove() }
+    }
+
+    // Fetch announcements from Firestore ON-DEMAND when user opens the list dialog (last 24 hours only)
     LaunchedEffect(showAnnouncementsDialog) {
         if (showAnnouncementsDialog) {
             val prefs = context.getSharedPreferences("app_lang_prefs", android.content.Context.MODE_PRIVATE)
             val userLang = prefs.getString("preferred_lang", "en") ?: "en"
+            val cutoffMs = System.currentTimeMillis() - (24L * 60L * 60L * 1000L)
 
             try {
                 val snap = FirebaseFirestore.getInstance()
@@ -138,6 +201,10 @@ fun DashboardScreen(
 
                 announcementsList.clear()
                 for (doc in snap.documents) {
+                    val createdMs = extractCreatedMs(doc)
+                    // Hide announcements older than 24 hours
+                    if (createdMs > 0L && createdMs < cutoffMs) continue
+
                     @Suppress("UNCHECKED_CAST")
                     val targetLangs = (doc.get("targetLangs") as? List<String>)
                     val targetLangOld = doc.getString("targetLang")
@@ -157,7 +224,7 @@ fun DashboardScreen(
                         announcementsList.add(mapOf(
                             "id"        to doc.id,
                             "text"      to textToShow,
-                            "createdAt" to (doc.getLong("createdAt") ?: doc.getLong("timestamp") ?: 0L)
+                            "createdAt" to createdMs
                         ))
                     }
                 }
@@ -782,6 +849,99 @@ fun DashboardScreen(
                 }
             },
             shape = RoundedCornerShape(16.dp),
+            containerColor = Color.White
+        )
+    }
+
+    // Automatic popup when a new announcement (<24h old) arrives
+    val currentPopup = popupAnnouncement
+    if (currentPopup != null) {
+        val annId = currentPopup["id"] as? String ?: ""
+        val annText = currentPopup["text"] as? String ?: ""
+        val annCreatedAt = currentPopup["createdAt"] as? Long ?: 0L
+        val annTimeStr = remember(annCreatedAt) {
+            if (annCreatedAt > 0L) {
+                SimpleDateFormat("dd MMM yyyy, hh:mm a", Locale.getDefault()).format(Date(annCreatedAt))
+            } else ""
+        }
+        val markSeenAndDismiss = {
+            if (annId.isNotBlank()) {
+                val seenPrefs = context.getSharedPreferences("announcement_seen_prefs", android.content.Context.MODE_PRIVATE)
+                val updated = (seenPrefs.getStringSet("seen_ids", emptySet()) ?: emptySet()).toMutableSet()
+                updated.add(annId)
+                // Keep only latest 50 IDs so prefs stay tiny
+                val trimmed = if (updated.size > 50) updated.toList().takeLast(50).toSet() else updated
+                seenPrefs.edit().putStringSet("seen_ids", trimmed).apply()
+            }
+            popupAnnouncement = null
+        }
+
+        AlertDialog(
+            onDismissRequest = { markSeenAndDismiss() },
+            title = {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    Text("📢", fontSize = 22.sp)
+                    Text(
+                        text = "New Announcement",
+                        fontFamily = PoppinsFamily,
+                        fontWeight = FontWeight.Bold,
+                        fontSize = 18.sp,
+                        color = Color(0xFF111827)
+                    )
+                }
+            },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                    Card(
+                        colors = CardDefaults.cardColors(containerColor = Color(0xFFFFF7ED)),
+                        shape = RoundedCornerShape(12.dp),
+                        border = BorderStroke(1.dp, Color(0xFFFF6A00).copy(alpha = 0.25f)),
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Text(
+                            text = annText,
+                            fontFamily = PoppinsFamily,
+                            fontSize = 14.sp,
+                            color = Color(0xFF1F2937),
+                            fontWeight = FontWeight.Medium,
+                            lineHeight = 20.sp,
+                            modifier = Modifier.padding(14.dp)
+                        )
+                    }
+                    if (annTimeStr.isNotEmpty()) {
+                        Text(
+                            text = annTimeStr,
+                            fontFamily = PoppinsFamily,
+                            fontSize = 11.sp,
+                            color = Color(0xFF9CA3AF)
+                        )
+                    }
+                    Text(
+                        text = "This announcement will automatically expire after 24 hours.",
+                        fontFamily = PoppinsFamily,
+                        fontSize = 11.sp,
+                        color = Color(0xFF6B7280)
+                    )
+                }
+            },
+            confirmButton = {
+                Button(
+                    onClick = { markSeenAndDismiss() },
+                    colors = ButtonDefaults.buttonColors(containerColor = Color(0xFFFF6A00)),
+                    shape = RoundedCornerShape(10.dp)
+                ) {
+                    Text(
+                        text = "Got it",
+                        fontFamily = PoppinsFamily,
+                        fontWeight = FontWeight.Bold,
+                        color = Color.White
+                    )
+                }
+            },
+            shape = RoundedCornerShape(18.dp),
             containerColor = Color.White
         )
     }

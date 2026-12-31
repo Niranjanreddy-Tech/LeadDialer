@@ -697,3 +697,58 @@ exports.applyAttendanceRulesOnPunchIn = onDocumentCreated(
         }
     }
 );
+
+// ─────────────────────────────────────────────────────────────────────────────
+// 9. AUTO-DELETE ANNOUNCEMENTS OLDER THAN 24 HOURS
+//    Runs every hour so expired announcements are removed automatically.
+// ─────────────────────────────────────────────────────────────────────────────
+exports.cleanupExpiredAnnouncements = onSchedule(
+    { schedule: "0 * * * *", timeZone: "Asia/Kolkata" },
+    async (_event) => {
+        try {
+            const db = getFirestore();
+            const cutoffMs = Date.now() - (24 * 60 * 60 * 1000);
+            const snap = await db.collection("announcements").get();
+            if (snap.empty) {
+                console.log("cleanupExpiredAnnouncements: no announcements found.");
+                return null;
+            }
+
+            const toDelete = [];
+            for (const doc of snap.docs) {
+                const data = doc.data() || {};
+                const rawTs = data.createdAt ?? data.timestamp ?? null;
+                let createdMs = 0;
+                if (typeof rawTs === "number") {
+                    createdMs = rawTs;
+                } else if (rawTs && typeof rawTs.toMillis === "function") {
+                    createdMs = rawTs.toMillis();
+                } else if (doc.createTime && typeof doc.createTime.toMillis === "function") {
+                    createdMs = doc.createTime.toMillis();
+                }
+
+                if (createdMs > 0 && createdMs < cutoffMs) {
+                    toDelete.push(doc.ref);
+                }
+            }
+
+            if (toDelete.length === 0) {
+                console.log("cleanupExpiredAnnouncements: no expired announcements (>24h).");
+                return null;
+            }
+
+            const CHUNK_SIZE = 400;
+            for (let i = 0; i < toDelete.length; i += CHUNK_SIZE) {
+                const batch = db.batch();
+                toDelete.slice(i, i + CHUNK_SIZE).forEach((ref) => batch.delete(ref));
+                await batch.commit();
+            }
+
+            console.log(`cleanupExpiredAnnouncements: deleted ${toDelete.length} expired announcement(s).`);
+            return null;
+        } catch (error) {
+            console.error("cleanupExpiredAnnouncements ERROR:", error);
+            return null;
+        }
+    }
+);

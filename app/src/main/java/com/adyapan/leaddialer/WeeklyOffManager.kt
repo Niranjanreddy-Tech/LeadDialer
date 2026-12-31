@@ -7,12 +7,12 @@ import java.util.Locale
 /**
  * Single helper for individual per-employee weekly off days.
  *
- * Stored in Firestore at: `users/{uid}.weeklyOffDays` (List<String>, e.g. ["Tuesday"], ["Wednesday"], ["Saturday", "Sunday"]).
- * Falls back to `["Tuesday"]` when unset so existing employees continue working unchanged.
+ * Stored in Firestore at: `users/{uid}.weeklyOffDays` (List<String>, e.g. ["Wednesday"], ["Saturday", "Sunday"]).
+ * No default Tuesday weekly off — only employees with explicit `weeklyOffDays` get a weekly off.
  */
 object WeeklyOffManager {
 
-    val DEFAULT_DAYS: Set<Int> = setOf(Calendar.TUESDAY)
+    val DEFAULT_DAYS: Set<Int> = emptySet()
 
     val ALL_DAY_NAMES = listOf(
         "Monday",
@@ -35,8 +35,7 @@ object WeeklyOffManager {
             is String -> raw.split(",", "|", ";", "/").map { it.trim() }
             else -> emptyList()
         }
-        val parsed = tokens.mapNotNull { parseSingleDay(it) }.toSet()
-        return if (parsed.isNotEmpty()) parsed else DEFAULT_DAYS
+        return tokens.mapNotNull { parseSingleDay(it) }.toSet()
     }
 
     fun parseSingleDay(input: String): Int? = when (input.trim().lowercase(Locale.US)) {
@@ -58,7 +57,7 @@ object WeeklyOffManager {
         Calendar.FRIDAY -> "Friday"
         Calendar.SATURDAY -> "Saturday"
         Calendar.SUNDAY -> "Sunday"
-        else -> "Tuesday"
+        else -> ""
     }
 
     fun formatDays(days: Set<Int>): List<String> {
@@ -71,14 +70,14 @@ object WeeklyOffManager {
             Calendar.SATURDAY,
             Calendar.SUNDAY
         )
-        return ordered.filter { it in days }.map { dayName(it) }
+        return ordered.filter { it in days }.map { dayName(it) }.filter { it.isNotEmpty() }
     }
 
     fun formatLabel(days: Set<Int>): String =
-        formatDays(days).ifEmpty { listOf("Tuesday") }.joinToString(", ")
+        formatDays(days).ifEmpty { emptyList() }.joinToString(", ").ifEmpty { "Not Set" }
 
     fun isWeeklyOff(cal: Calendar, offDays: Set<Int>): Boolean {
-        val effective = if (offDays.isEmpty()) DEFAULT_DAYS else offDays
-        return cal.get(Calendar.DAY_OF_WEEK) in effective
+        if (offDays.isEmpty()) return false
+        return cal.get(Calendar.DAY_OF_WEEK) in offDays
     }
 }

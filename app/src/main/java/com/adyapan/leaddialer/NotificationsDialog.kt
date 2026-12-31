@@ -52,8 +52,18 @@ fun NotificationsContent(onDismiss: () -> Unit) {
 
             loading = false
             if (snap != null) {
+                val cutoffMs = System.currentTimeMillis() - (24L * 60L * 60L * 1000L)
                 announcements.clear()
                 for (doc in snap.documents) {
+                    val rawTs = doc.get("createdAt") ?: doc.get("timestamp")
+                    val createdMs = when (rawTs) {
+                        is Number -> rawTs.toLong()
+                        is com.google.firebase.Timestamp -> rawTs.toDate().time
+                        else -> 0L
+                    }
+                    // Hide announcements older than 24 hours
+                    if (createdMs > 0L && createdMs < cutoffMs) continue
+
                     @Suppress("UNCHECKED_CAST")
                     val targetLangs  = doc.get("targetLangs") as? List<String>
                     val targetLangOld = doc.getString("targetLang")
@@ -72,7 +82,7 @@ fun NotificationsContent(onDismiss: () -> Unit) {
 
                         announcements.add(mapOf(
                             "text"      to textToShow,
-                            "createdAt" to (doc.getLong("createdAt") ?: doc.getLong("timestamp") ?: 0L)
+                            "createdAt" to createdMs
                         ))
                     }
                 }

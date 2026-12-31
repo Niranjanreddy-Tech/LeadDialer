@@ -105,6 +105,7 @@ class CustomCameraActivity : AppCompatActivity() {
         val cameraProviderFuture = ProcessCameraProvider.getInstance(this)
 
         cameraProviderFuture.addListener({
+            if (isFinishing || isDestroyed) return@addListener
             try {
                 val cameraProvider: ProcessCameraProvider = cameraProviderFuture.get()
 
@@ -192,12 +193,15 @@ class CustomCameraActivity : AppCompatActivity() {
                 override fun onImageSaved(output: ImageCapture.OutputFileResults) {
                     var success = false
                     try {
-                        contentResolver.openOutputStream(uri)?.use { outputStream ->
-                            FileInputStream(tempFile).use { inputStream ->
-                                inputStream.copyTo(outputStream)
+                        val outStream = contentResolver.openOutputStream(uri)
+                        if (outStream != null) {
+                            outStream.use { outputStream ->
+                                FileInputStream(tempFile).use { inputStream ->
+                                    inputStream.copyTo(outputStream)
+                                }
                             }
+                            success = true
                         }
-                        success = true
                     } catch (e: Exception) {
                         Log.e(TAG, "Failed to copy photo to destination URI", e)
                     } finally {
